@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Bot,
+  LayoutGrid,
+  LogOut,
+  Sliders,
+  Truck,
+} from 'lucide-react';
+import { api, ApiError } from './api/client';
+import { ExpiryView } from './components/ExpiryView';
+import { ForecastDrawer } from './components/ForecastDrawer';
+import { LoginGate } from './components/LoginGate';
+import { MatrixView } from './components/MatrixView';
+import { OpsView } from './components/OpsView';
+import { RedistributionView } from './components/RedistributionView';
+import { SimulatorView } from './components/SimulatorView';
+import type {
+  AuditLogEntry,
+  Facility,
+  Medicine,
+  NetworkSnapshot,
+  SimulationQuery,
+  TransferProposalRecord,
+  UserProfile,
+} from './types/supply';
+
+type TabKey = 'matrix' | 'redistribution' | 'expiry' | 'simulator' | 'ops';
+
+const BASELINE_SIM: SimulationQuery = {
+  demand_multiplier: 1.0,
+  lead_time_delta_days: 0,
+  max_transit_distance_km: 250,
+};
+
+const TABS: { key: TabKey; label: string; Icon: typeof LayoutGrid }[] = [
+  { key: 'matrix', label: 'Command Matrix', Icon: LayoutGrid },
+  { key: 'redistribution', label: 'Redistribution & POs', Icon: Truck },
+  { key: 'expiry', label: 'Expiry Radar', Icon: AlertCircle },
+  { key: 'simulator', label: 'What-If Simulator', Icon: Sliders },
+  { key: 'ops', label: 'Ops & AI', Icon: Bot },
+];
+
+export default function App() {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const [tab, setTab] = useState<TabKey>('matrix');
+  const [snapshot, setSnapshot] = useState<NetworkSnapshot | null>(null);
+  const [proposals, setProposals] = useState<TransferProposalRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [sim, setSim] = useState<SimulationQuery>({
+    demand_multiplier: 1.0,
+    lead_time_delta_days: 0,
+    max_transit_distance_km: 250,
+  });
+
+  const [selectedCell, setSelectedCell] = useState<{
+    facility: Facility;
+    medicine: Medicine;
+  } | null>(null);
+  const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [switching, setSwitching] = useState(false);
+
+  const loadBootstrap = useCallback(async () => {
+    try {
+      const me = await api.me();
+      setUser(me);
+    } catch {
+      setUser(null);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    if (!user) return;
+    try {
+      const [snap, trs, logs] = await Promise.all([
+        api.snapshot(),
+        api.transfers(),
+        api.auditLogs(),
+      ]);
+      setSnapshot(snap);
+      setProposals(trs);
+      setAuditLogs(logs);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        setUser(null);
+      } else {
+        setBanner({
+          kind: 'err',
+          text: err instanceof Error ? err.message : 'Failed to load network intelligence',
+        });
+      }
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  useEffect(() => {
+    if (user) void refreshData();
+  }, [user, refreshData]);
+
+  async function handleScenarioSwitch(scenario: 'benchmark_abc' | 'regional_network') {
+    setSwitching(true);
+    setBanner(null);
+    try {
+      await api.switchScenario(scenario);
+      await refreshData();
+      setBanner({
+        kind: 'ok',
+        text: `Switched dataset to ${scenario === 'benchmark_abc' ? '3-Facility Benchmark' : 'Regional Network (8x12)'}.`,
+      });
+    } catch (err: unknown) {
+      setBanner({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Scenario switch requires Coordinator or Admin role',
+      });
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  async function handleLogout() {
+    await api.logout();
+    setUser(null);
+    setSnapshot(null);
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-slate-600">
+        Initializing MedPulse AI...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginGate onAuthenticated={setUser} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <Activity className="h-6 w-6 text-sky-700" aria-hidden="true" />
+            <div>
+              <h1 className="text-base font-bold leading-tight text-slate-900">MedPulse AI</h1>
+              <p className="text-[11px] text-slate-500">
+                Predictive Medicine Supply & MILP Redistribution
+              </p>
+            </div>
+          </div>
+
+          {/* Scenario Toggle */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Dataset scenario selector" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+              <button
+                type="button"
+                disabled={switching}
+                onClick={() => void handleScenarioSwitch('benchmark_abc')}
+                className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                  snapshot?.scenario === 'benchmark_abc'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                3-Facility Benchmark
+              </button>
+              <button
+                type="button"
+                disabled={switching}
+                onClick={() => void handleScenarioSwitch('regional_network')}
+                className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                  snapshot?.scenario === 'regional_network'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Regional Network (8x12)
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+              <span className="font-semibold text-slate-800">{user.username}</span>
+              <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-900">
+                {user.role}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                aria-label="Sign out"
+                className="ml-1 text-slate-500 hover:text-slate-900"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 5-View Navigation Bar */}
+        <nav aria-label="Primary views" className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
+          {TABS.map(({ key, label, Icon }) => {
+            const active = tab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                aria-current={active ? 'page' : undefined}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-sky-700 text-white'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-4 py-6">
+        {banner && (
+          <div
+            role={banner.kind === 'err' ? 'alert' : 'status'}
+            aria-live="polite"
+            className={`mb-4 flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs font-medium ${
+              banner.kind === 'err'
+                ? 'border-rose-300 bg-rose-50 text-rose-900'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="ml-3 font-bold hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {!snapshot ? (
+          <div className="py-16 text-center text-sm text-slate-500">
+            Computing FEFO forecasts & MILP optimization...
+          </div>
+        ) : (
+          <>
+            {tab === 'matrix' && (
+              <MatrixView
+                snapshot={snapshot}
+                onSelectCell={(facility, medicine) => setSelectedCell({ facility, medicine })}
+                onGoToTransfers={() => setTab('redistribution')}
+              />
+            )}
+            {tab === 'redistribution' && (
+              <RedistributionView
+                snapshot={snapshot}
+                proposals={proposals}
+                user={user}
+                onMutated={(msg) => {
+                  setBanner({ kind: 'ok', text: msg });
+                  void refreshData();
+                }}
+                onError={(msg) => setBanner({ kind: 'err', text: msg })}
+              />
+            )}
+            {tab === 'expiry' && (
+              <ExpiryView
+                snapshot={snapshot}
+                onGoToTransfers={() => setTab('redistribution')}
+              />
+            )}
+            {tab === 'simulator' && (
+              <SimulatorView baseline={snapshot} sim={sim} onChangeSim={setSim} />
+            )}
+            {tab === 'ops' && (
+              <OpsView
+                user={user}
+                auditLogs={auditLogs}
+                sim={BASELINE_SIM}
+                onDataMutated={(msg) => {
+                  setBanner({ kind: 'ok', text: msg });
+                  void refreshData();
+                }}
+                onError={(msg) => setBanner({ kind: 'err', text: msg })}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      <ForecastDrawer
+        facility={selectedCell?.facility ?? null}
+        medicine={selectedCell?.medicine ?? null}
+        sim={BASELINE_SIM}
+        onClose={() => setSelectedCell(null)}
+      />
+    </div>
+  );
+}
