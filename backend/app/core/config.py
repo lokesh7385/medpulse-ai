@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 from functools import lru_cache
 from typing import Annotated
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     enable_demo_mode: bool = False
     medpulse_secret_key: str = ""
     database_url: str = "sqlite:///./medpulse.db"
+    static_dir: str = ""
     cors_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )
@@ -38,6 +40,14 @@ class Settings(BaseSettings):
                 return json.loads(stripped)
             return [item.strip() for item in stripped.split(",") if item.strip()]
         return v
+
+    def effective_cors_origins(self) -> list[str]:
+        """Include Render's external HTTPS URL automatically when deployed on Render."""
+        origins = list(self.cors_origins)
+        render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+        if render_url and render_url not in origins:
+            origins.append(render_url)
+        return origins
 
     def resolve_secret_key(self) -> str:
         """Fail fast if MEDPULSE_SECRET_KEY is missing outside DEV_MODE."""

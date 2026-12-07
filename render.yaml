@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: medpulse-ai
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DEV_MODE
+        value: "false"
+      - key: ENABLE_DEMO_MODE
+        value: "true"
+      - key: MEDPULSE_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        value: sqlite:////tmp/medpulse.db
+      - key: STATIC_DIR
+        value: /app/static

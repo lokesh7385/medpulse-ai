@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,6 +28,29 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+def _mount_frontend_spa(application: FastAPI, static_dir_str: str) -> None:
+    """Serve built React SPA assets on the same origin when STATIC_DIR is present."""
+    if not static_dir_str:
+        return
+    static_root = Path(static_dir_str).resolve()
+    index_file = static_root / "index.html"
+    if not index_file.is_file():
+        return
+
+    assets_dir = static_root / "assets"
+    if assets_dir.is_dir():
+        application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+        candidate = (static_root / full_path).resolve()
+        if full_path and candidate.is_relative_to(static_root) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index_file)
+
+
 def create_app() -> FastAPI:
     """Build and configure hardened FastAPI application."""
     settings = get_settings()
@@ -40,8 +63,7 @@ def create_app() -> FastAPI:
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_origin_regex=settings.cors_origin_regex,
+        allow_origins=settings.effective_cors_origins(),
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
@@ -52,21 +74,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(application)
     application.include_router(v1_router)
-
-    dist_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-    assets_dir = dist_dir / "assets"
-    if dist_dir.is_dir() and assets_dir.is_dir():
-        application.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
-
-        @application.get("/{full_path:path}", include_in_schema=False)
-        async def _serve_spa(full_path: str) -> FileResponse:
-            if full_path.startswith("api/"):
-                raise HTTPException(status_code=404, detail="Not found")
-            candidate = (dist_dir / full_path).resolve()
-            if full_path and candidate.is_file() and candidate.is_relative_to(dist_dir.resolve()):
-                return FileResponse(candidate)
-            return FileResponse(dist_dir / "index.html")
-
+    _mount_frontend_spa(application, settings.static_dir)
     return application
 
 
