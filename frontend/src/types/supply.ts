@@ -1,10 +1,12 @@
 export type RiskLevel = 'CRITICAL' | 'HIGH' | 'MODERATE' | 'SAFE';
 export type UserRole = 'ADMIN' | 'SUPPLY_COORDINATOR' | 'PHARMACIST' | 'VIEWER';
+export type WorkspaceMode = 'demo' | 'real';
 
 export interface UserProfile {
   username: string;
   full_name: string;
   role: UserRole;
+  workspace: WorkspaceMode;
   facility_id: number | null;
 }
 
@@ -12,6 +14,7 @@ export interface DemoPersona {
   username: string;
   full_name: string;
   role: UserRole;
+  workspace: WorkspaceMode;
   password: string;
 }
 
@@ -159,7 +162,8 @@ export interface NetworkKpis {
 }
 
 export interface NetworkSnapshot {
-  scenario: 'benchmark_abc' | 'regional_network';
+  workspace: WorkspaceMode;
+  scenario: 'benchmark_abc' | 'regional_network' | 'real_data';
   reference_date: string;
   kpis: NetworkKpis;
   facilities: Facility[];

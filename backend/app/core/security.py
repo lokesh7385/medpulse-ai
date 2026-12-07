@@ -1,4 +1,4 @@
-"""PBKDF2-HMAC-SHA256 password hashing, HttpOnly cookie JWT auth, and facility-scoped RBAC."""
+"""PBKDF2-HMAC-SHA256 password hashing, HttpOnly cookie JWT auth, and workspace/facility RBAC."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ class AuthenticatedUser:
     username: str
     role: UserRole
     facility_id: int | None
+    workspace: str = "demo"
 
 
 def hash_password(password: str) -> str:
@@ -68,6 +69,7 @@ def create_access_token(user: AuthenticatedUser, settings: Settings) -> str:
         "sub": user.username,
         "role": user.role.value,
         "facility_id": user.facility_id,
+        "ws": user.workspace,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_exp_minutes)).timestamp()),
     }
@@ -82,7 +84,10 @@ def decode_access_token(token: str, settings: Settings) -> AuthenticatedUser:
         role = UserRole(str(payload["role"]))
         fac_raw = payload.get("facility_id")
         facility_id = int(fac_raw) if fac_raw is not None else None
-        return AuthenticatedUser(username=username, role=role, facility_id=facility_id)
+        ws = str(payload.get("ws") or "demo")
+        if ws not in ("demo", "real"):
+            raise ValueError("Invalid workspace claim")
+        return AuthenticatedUser(username=username, role=role, facility_id=facility_id, workspace=ws)
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -140,7 +145,7 @@ def assert_facility_scope(user: AuthenticatedUser, facility_id: int) -> None:
     """Ensure facility-bound roles (PHARMACIST) only mutate their assigned facility."""
     if user.role in (UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR):
         return
-    if user.role == UserRole.PHARMACIST and user.facility_id == facility_id:
+    if user.role == UserRole.PHARMACIST and (user.facility_id is None or user.facility_id == facility_id):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

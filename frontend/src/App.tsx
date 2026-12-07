@@ -157,39 +157,58 @@ export default function App() {
             </div>
           </div>
 
-          {/* Scenario Toggle */}
+          {/* Workspace Mode & Scenario Toggle */}
           <div className="flex flex-wrap items-center gap-2">
-            <div role="group" aria-label="Dataset scenario selector" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+            {user.workspace === 'demo' ? (
+              <div role="group" aria-label="Dataset scenario selector" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+                <button
+                  type="button"
+                  disabled={switching}
+                  onClick={() => void handleScenarioSwitch('benchmark_abc')}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                    snapshot?.scenario === 'benchmark_abc'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  3-Facility Benchmark
+                </button>
+                <button
+                  type="button"
+                  disabled={switching}
+                  onClick={() => void handleScenarioSwitch('regional_network')}
+                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                    snapshot?.scenario === 'regional_network'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Regional Network (8x12)
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                disabled={switching}
-                onClick={() => void handleScenarioSwitch('benchmark_abc')}
-                className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                  snapshot?.scenario === 'benchmark_abc'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={() => setTab('ops')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
               >
-                3-Facility Benchmark
+                REAL DATA WORKSPACE • Upload / Manage
               </button>
-              <button
-                type="button"
-                disabled={switching}
-                onClick={() => void handleScenarioSwitch('regional_network')}
-                className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                  snapshot?.scenario === 'regional_network'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Regional Network (8x12)
-              </button>
-            </div>
+            )}
 
             <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
               <span className="font-semibold text-slate-800">{user.username}</span>
               <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-900">
                 {user.role}
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                  user.workspace === 'real'
+                    ? 'bg-emerald-100 text-emerald-900'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {user.workspace}
               </span>
               <button
                 type="button"
@@ -258,8 +277,14 @@ export default function App() {
             {tab === 'matrix' && (
               <MatrixView
                 snapshot={snapshot}
+                canEditReal={user.workspace === 'real' && user.role !== 'VIEWER'}
                 onSelectCell={(facility, medicine) => setSelectedCell({ facility, medicine })}
                 onGoToTransfers={() => setTab('redistribution')}
+                onDataMutated={(msg) => {
+                  setBanner({ kind: 'ok', text: msg });
+                  void refreshData();
+                }}
+                onError={(msg) => setBanner({ kind: 'err', text: msg })}
               />
             )}
             {tab === 'redistribution' && (
@@ -286,6 +311,8 @@ export default function App() {
             {tab === 'ops' && (
               <OpsView
                 user={user}
+                facilities={snapshot.facilities}
+                medicines={snapshot.medicines}
                 auditLogs={auditLogs}
                 sim={BASELINE_SIM}
                 onDataMutated={(msg) => {

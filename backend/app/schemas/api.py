@@ -12,10 +12,17 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=4, max_length=128)
 
 
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-zA-Z0-9_.-]+$")
+    full_name: str = Field(min_length=2, max_length=100)
+    password: str = Field(min_length=6, max_length=128)
+
+
 class UserResponse(BaseModel):
     username: str
     full_name: str
     role: str
+    workspace: str
     facility_id: int | None
 
 
@@ -23,6 +30,7 @@ class DemoPersona(BaseModel):
     username: str
     full_name: str
     role: str
+    workspace: str
     password: str
 
 
@@ -168,6 +176,7 @@ class NetworkKpisDTO(BaseModel):
 
 
 class SnapshotResponseDTO(BaseModel):
+    workspace: str
     scenario: str
     reference_date: date
     kpis: NetworkKpisDTO
@@ -268,3 +277,41 @@ class AuditLogDTO(BaseModel):
     entity_id: str
     details_json: str
     created_at: datetime
+
+
+class CreateFacilityRequest(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=2, max_length=120)
+    facility_type: str = Field(default="HOSPITAL", pattern=r"^(HOSPITAL|CLINIC|DEPOT)$")
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    has_cold_chain: bool = True
+    storage_capacity_units: int = Field(default=1000, gt=0, le=1_000_000)
+
+
+class CreateMedicineRequest(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=2, max_length=120)
+    category: str = Field(default="General", min_length=2, max_length=64)
+    unit_label: str = Field(default="units", min_length=1, max_length=32)
+    requires_cold_chain: bool = False
+    criticality_tier: str = Field(default="ESSENTIAL", pattern=r"^(VITAL|ESSENTIAL|STANDARD)$")
+    unit_cost: float = Field(gt=0.0, le=100_000.0)
+    lead_time_days: int = Field(default=5, ge=1, le=90)
+    min_order_qty: int = Field(default=10, ge=1, le=100_000)
+    min_usable_shelf_life_days: int = Field(default=5, ge=1, le=365)
+
+
+class CreateBatchRequest(BaseModel):
+    facility_id: int = Field(gt=0)
+    medicine_id: int = Field(gt=0)
+    lot_number: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(gt=0, le=1_000_000)
+    expiry_date: date
+
+
+class CreateConsumptionRequest(BaseModel):
+    facility_id: int = Field(gt=0)
+    medicine_id: int = Field(gt=0)
+    date: date
+    units_consumed: float = Field(ge=0.0, le=1_000_000.0)

@@ -200,7 +200,12 @@ def test_concurrent_double_approval_race_returns_single_success_and_409(
     tid = int(prop["id"])
     bid = int(prop["batch_id"])
 
-    coord_user = AuthenticatedUser(username="coordinator", role=UserRole.SUPPLY_COORDINATOR, facility_id=None)
+    coord_user = AuthenticatedUser(
+        username="coordinator",
+        role=UserRole.SUPPLY_COORDINATOR,
+        facility_id=None,
+        workspace="demo",
+    )
 
     def _attempt_approve() -> int:
         db = TestSession()
@@ -274,3 +279,63 @@ def test_csv_injection_size_limit_and_demo_mode_gate(
         dev_mode=True, enable_demo_mode=False, medpulse_secret_key="x" * 32
     )
     assert client.get("/api/v1/auth/demo-personas").status_code == 404
+
+
+def test_real_vs_demo_workspace_isolation_and_registration(
+    test_env: tuple[TestClient, sessionmaker],
+) -> None:
+    """3 demo personas stay in demo workspace; admin and new users share real data workspace."""
+    client, _ = test_env
+
+    # Reserved username cannot be registered
+    bad_reg = client.post(
+        "/api/v1/auth/register",
+        json={"username": "coordinator", "full_name": "Fake", "password": "password123"},
+    )
+    assert bad_reg.status_code == 409
+
+    # New user registers -> lands in empty real workspace
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"username": "hospital_eval", "full_name": "City Evaluator", "password": "securepass1"},
+    )
+    assert reg.status_code == 201
+    assert reg.json()["workspace"] == "real"
+
+    snap_empty = client.get("/api/v1/intelligence/snapshot").json()
+    assert snap_empty["workspace"] == "real"
+    assert snap_empty["facilities"] == []
+
+    # Real user cannot wipe demo scenarios
+    assert client.post("/api/v1/scenarios/switch", json={"scenario": "regional_network"}).status_code == 403
+
+    # Upload real batches CSV (auto-creates HOSP-1, HOSP-2, CEF-1G and seeds daily_consumption)
+    real_csv = (
+        b"facility_code,facility_name,latitude,longitude,medicine_code,medicine_name,"
+        b"unit_cost,lot_number,quantity,expiry_date,daily_consumption\n"
+        b"HOSP-1,City General,12.97,77.59,CEF-1G,Ceftriaxone,18.5,LOT-1,4,2027-01-20,2.0\n"
+        b"HOSP-2,North Center,13.03,77.59,CEF-1G,Ceftriaxone,18.5,LOT-2,90,2026-12-26,1.5\n"
+    )
+    up = client.post(
+        "/api/v1/ingestion/csv",
+        files={"file": ("real_batches.csv", real_csv, "text/csv")},
+    )
+    assert up.status_code == 200
+    assert up.json()["rows_imported"] == 2
+
+    real_snap = client.get("/api/v1/intelligence/snapshot").json()
+    assert len(real_snap["facilities"]) == 2
+    assert len(real_snap["transfers"]) >= 1
+
+    # Admin accesses the SAME real data uploaded by the new user
+    _login(client, "admin", "medpulse-admin")
+    admin_snap = client.get("/api/v1/intelligence/snapshot").json()
+    assert admin_snap["workspace"] == "real"
+    assert [f["code"] for f in admin_snap["facilities"]] == ["HOSP-1", "HOSP-2"]
+
+    # Demo coordinator stays isolated in demo workspace (does NOT see HOSP-1/HOSP-2)
+    _login(client, "coordinator", "medpulse-coord")
+    demo_snap = client.get("/api/v1/intelligence/snapshot").json()
+    assert demo_snap["workspace"] == "demo"
+    assert [f["code"] for f in demo_snap["facilities"]] == ["FAC-A", "FAC-B", "FAC-C"]
+    assert client.post("/api/v1/real/reset").status_code == 403

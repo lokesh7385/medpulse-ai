@@ -1,4 +1,4 @@
-"""Deterministic dual-scenario database seeding (benchmark_abc & regional_network)."""
+"""Workspace-isolated database seeding (demo sandbox vs real user data)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 import random
 from datetime import date, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.security import UserRole, hash_password
@@ -24,11 +24,16 @@ from app.models.models import (
 
 DEFAULT_REF_DATE = date(2026, 12, 7)
 
+# The 3 non-admin demo personas operate strictly inside the "demo" workspace.
+# Admin and any newly registered users operate in the "real" workspace.
+DEMO_PERSONA_USERNAMES: frozenset[str] = frozenset({"coordinator", "pharmacist_a", "viewer"})
+
 DEMO_CREDENTIALS: tuple[dict[str, object], ...] = (
     {
         "username": "coordinator",
         "full_name": "Dr. Maya Lin (Regional Coordinator)",
         "role": UserRole.SUPPLY_COORDINATOR.value,
+        "workspace": "demo",
         "facility_code": None,
         "password": "medpulse-coord",
     },
@@ -36,55 +41,67 @@ DEMO_CREDENTIALS: tuple[dict[str, object], ...] = (
         "username": "pharmacist_a",
         "full_name": "Raj Patel (Facility A Pharmacist)",
         "role": UserRole.PHARMACIST.value,
+        "workspace": "demo",
         "facility_code": "FAC-A",
         "password": "medpulse-pharm",
-    },
-    {
-        "username": "admin",
-        "full_name": "Elena Vance (System Admin)",
-        "role": UserRole.ADMIN.value,
-        "facility_code": None,
-        "password": "medpulse-admin",
     },
     {
         "username": "viewer",
         "full_name": "Public Auditor (Read-Only)",
         "role": UserRole.VIEWER.value,
+        "workspace": "demo",
         "facility_code": None,
         "password": "medpulse-view",
+    },
+    {
+        "username": "admin",
+        "full_name": "Elena Vance (System Admin — Real Data)",
+        "role": UserRole.ADMIN.value,
+        "workspace": "real",
+        "facility_code": None,
+        "password": "medpulse-admin",
     },
 )
 
 
-def _clear_all_tables(db: Session) -> None:
-    db.execute(delete(AuditLog))
-    db.execute(delete(ProcurementOrder))
-    db.execute(delete(TransferProposal))
-    db.execute(delete(ConsumptionRecord))
-    db.execute(delete(InventoryBatch))
-    db.execute(delete(User))
-    db.execute(delete(Medicine))
-    db.execute(delete(Facility))
-    db.execute(delete(SystemState))
+def clear_workspace_data(db: Session, workspace: str) -> None:
+    """Delete domain records belonging only to the target workspace (preserving other workspaces)."""
+    db.execute(delete(AuditLog).where(AuditLog.workspace == workspace))
+    db.execute(delete(ProcurementOrder).where(ProcurementOrder.workspace == workspace))
+    db.execute(delete(TransferProposal).where(TransferProposal.workspace == workspace))
+    db.execute(delete(ConsumptionRecord).where(ConsumptionRecord.workspace == workspace))
+    db.execute(delete(InventoryBatch).where(InventoryBatch.workspace == workspace))
+    db.execute(update(User).where(User.workspace == workspace).values(facility_id=None))
+    db.execute(delete(Medicine).where(Medicine.workspace == workspace))
+    db.execute(delete(Facility).where(Facility.workspace == workspace))
+    db.execute(delete(SystemState).where(SystemState.workspace == workspace))
     db.flush()
 
 
-def _seed_users(db: Session, first_facility_id: int) -> None:
+def _upsert_seed_users(db: Session, first_demo_facility_id: int) -> None:
     for item in DEMO_CREDENTIALS:
-        fac_id = first_facility_id if item["facility_code"] is not None else None
-        db.add(
-            User(
-                username=str(item["username"]),
-                full_name=str(item["full_name"]),
-                role=str(item["role"]),
-                facility_id=fac_id,
-                password_hash=hash_password(str(item["password"])),
+        uname = str(item["username"])
+        fac_id = first_demo_facility_id if item["facility_code"] is not None else None
+        existing = db.scalar(select(User).where(User.username == uname))
+        if existing is None:
+            db.add(
+                User(
+                    username=uname,
+                    full_name=str(item["full_name"]),
+                    role=str(item["role"]),
+                    workspace=str(item["workspace"]),
+                    facility_id=fac_id,
+                    password_hash=hash_password(str(item["password"])),
+                )
             )
-        )
+        else:
+            existing.facility_id = fac_id
+            existing.workspace = str(item["workspace"])
 
 
 def _add_daily_series(
     db: Session,
+    workspace: str,
     fac_id: int,
     med_id: int,
     ref_date: date,
@@ -95,13 +112,13 @@ def _add_daily_series(
 ) -> None:
     for i in range(days):
         d = ref_date - timedelta(days=days - i)
-        # Subtle weekday variation and optional recent 7-day demand surge
         dow_factor = 1.08 if d.weekday() < 5 else 0.84
         surge = recent_boost if (days - i) <= 7 else 1.0
         jitter = rng.uniform(0.90, 1.10) if rng is not None else 1.0
         qty = round(max(0.0, base_rate * dow_factor * surge * jitter), 2)
         db.add(
             ConsumptionRecord(
+                workspace=workspace,
                 facility_id=fac_id,
                 medicine_id=med_id,
                 date=d,
@@ -111,7 +128,9 @@ def _add_daily_series(
 
 
 def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
+    ws = "demo"
     fac_a = Facility(
+        workspace=ws,
         code="FAC-A",
         name="Facility A — Community Hospital",
         facility_type="HOSPITAL",
@@ -121,6 +140,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
         storage_capacity_units=500,
     )
     fac_b = Facility(
+        workspace=ws,
         code="FAC-B",
         name="Facility B — Regional Medical Center",
         facility_type="HOSPITAL",
@@ -130,6 +150,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
         storage_capacity_units=600,
     )
     fac_c = Facility(
+        workspace=ws,
         code="FAC-C",
         name="Facility C — Metro Health Hub",
         facility_type="DEPOT",
@@ -142,6 +163,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
     db.flush()
 
     med_x = Medicine(
+        workspace=ws,
         code="MED-X",
         name="Medicine X (Ceftriaxone 1g IV)",
         category="Antibiotic",
@@ -154,6 +176,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
         min_usable_shelf_life_days=5,
     )
     med_y = Medicine(
+        workspace=ws,
         code="MED-Y",
         name="Medicine Y (Insulin Glargine)",
         category="Endocrine",
@@ -166,6 +189,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
         min_usable_shelf_life_days=5,
     )
     med_z = Medicine(
+        workspace=ws,
         code="MED-Z",
         name="Medicine Z (Amoxicillin 500mg)",
         category="Antibiotic",
@@ -180,12 +204,9 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
     db.add_all([med_x, med_y, med_z])
     db.flush()
 
-    # Exact inventory counts from the prompt:
-    # Med X: A=5, B=100, C=20
-    # Med Y: A=80, B=10, C=15
-    # Med Z: A=20, B=15, C=120
     batches = [
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_a.id,
             medicine_id=med_x.id,
             lot_number="AX-101",
@@ -194,6 +215,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=15),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_b.id,
             medicine_id=med_x.id,
             lot_number="BX-204",
@@ -202,6 +224,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=40),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_b.id,
             medicine_id=med_x.id,
             lot_number="BX-309",
@@ -210,6 +233,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=10),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_c.id,
             medicine_id=med_x.id,
             lot_number="CX-110",
@@ -218,6 +242,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=12),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_a.id,
             medicine_id=med_y.id,
             lot_number="AY-401",
@@ -226,6 +251,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=30),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_a.id,
             medicine_id=med_y.id,
             lot_number="AY-402",
@@ -234,6 +260,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=5),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_b.id,
             medicine_id=med_y.id,
             lot_number="BY-115",
@@ -242,6 +269,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=10),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_c.id,
             medicine_id=med_y.id,
             lot_number="CY-212",
@@ -250,6 +278,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=10),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_a.id,
             medicine_id=med_z.id,
             lot_number="AZ-501",
@@ -258,6 +287,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=10),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_b.id,
             medicine_id=med_z.id,
             lot_number="BZ-502",
@@ -266,6 +296,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=10),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_c.id,
             medicine_id=med_z.id,
             lot_number="CZ-601",
@@ -274,6 +305,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
             received_date=ref_date - timedelta(days=35),
         ),
         InventoryBatch(
+            workspace=ws,
             facility_id=fac_c.id,
             medicine_id=med_z.id,
             lot_number="CZ-602",
@@ -284,23 +316,23 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
     ]
     db.add_all(batches)
 
-    # Calibrated 30-day consumption: Facility A runs out of Med X in ~4 days
-    _add_daily_series(db, fac_a.id, med_x.id, ref_date, 30, 1.15, recent_boost=1.18)
-    _add_daily_series(db, fac_b.id, med_x.id, ref_date, 30, 1.40, recent_boost=1.0)
-    _add_daily_series(db, fac_c.id, med_x.id, ref_date, 30, 1.00, recent_boost=1.0)
+    _add_daily_series(db, ws, fac_a.id, med_x.id, ref_date, 30, 1.15, recent_boost=1.18)
+    _add_daily_series(db, ws, fac_b.id, med_x.id, ref_date, 30, 1.40, recent_boost=1.0)
+    _add_daily_series(db, ws, fac_c.id, med_x.id, ref_date, 30, 1.00, recent_boost=1.0)
 
-    _add_daily_series(db, fac_a.id, med_y.id, ref_date, 30, 1.50, recent_boost=1.0)
-    _add_daily_series(db, fac_b.id, med_y.id, ref_date, 30, 2.40, recent_boost=1.12)
-    _add_daily_series(db, fac_c.id, med_y.id, ref_date, 30, 1.60, recent_boost=1.0)
+    _add_daily_series(db, ws, fac_a.id, med_y.id, ref_date, 30, 1.50, recent_boost=1.0)
+    _add_daily_series(db, ws, fac_b.id, med_y.id, ref_date, 30, 2.40, recent_boost=1.12)
+    _add_daily_series(db, ws, fac_c.id, med_y.id, ref_date, 30, 1.60, recent_boost=1.0)
 
-    _add_daily_series(db, fac_a.id, med_z.id, ref_date, 30, 2.60, recent_boost=1.0)
-    _add_daily_series(db, fac_b.id, med_z.id, ref_date, 30, 3.10, recent_boost=1.15)
-    _add_daily_series(db, fac_c.id, med_z.id, ref_date, 30, 1.80, recent_boost=1.0)
+    _add_daily_series(db, ws, fac_a.id, med_z.id, ref_date, 30, 2.60, recent_boost=1.0)
+    _add_daily_series(db, ws, fac_b.id, med_z.id, ref_date, 30, 3.10, recent_boost=1.15)
+    _add_daily_series(db, ws, fac_c.id, med_z.id, ref_date, 30, 1.80, recent_boost=1.0)
 
-    _seed_users(db, fac_a.id)
-    db.add(SystemState(id=1, active_scenario="benchmark_abc", reference_date=ref_date))
+    _upsert_seed_users(db, fac_a.id)
+    db.add(SystemState(workspace=ws, active_scenario="benchmark_abc", reference_date=ref_date))
     db.add(
         AuditLog(
+            workspace=ws,
             actor_username="system",
             actor_role="ADMIN",
             action="SCENARIO_INITIALIZED",
@@ -312,6 +344,7 @@ def _seed_benchmark_abc(db: Session, ref_date: date) -> None:
 
 
 def _seed_regional_network(db: Session, ref_date: date) -> None:
+    ws = "demo"
     rng = random.Random(2026)
     facility_specs = [
         ("FAC-01", "Central Trauma & ICU", "HOSPITAL", 12.9716, 77.5946, True, 2500),
@@ -326,6 +359,7 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
     facs: list[Facility] = []
     for code, name, ftype, lat, lon, cold, cap in facility_specs:
         f = Facility(
+            workspace=ws,
             code=code,
             name=name,
             facility_type=ftype,
@@ -355,6 +389,7 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
     meds: list[Medicine] = []
     for code, name, cat, unit, cold, tier, cost, lead, moq, shelf in med_specs:
         m = Medicine(
+            workspace=ws,
             code=code,
             name=name,
             category=cat,
@@ -378,10 +413,10 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
             pattern = (f_idx * 3 + m_idx) % 6
             base_rate = 1.8 + ((f_idx + m_idx) % 4) * 0.9
             if pattern == 0:
-                # Critical shortage + recent demand surge
                 qty_main = max(4, int(base_rate * 3.2))
                 db.add(
                     InventoryBatch(
+                        workspace=ws,
                         facility_id=fac.id,
                         medicine_id=med.id,
                         lot_number=f"RN-{lot_seq}",
@@ -391,13 +426,13 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
                     )
                 )
                 lot_seq += 1
-                _add_daily_series(db, fac.id, med.id, ref_date, 30, base_rate, recent_boost=1.32, rng=rng)
+                _add_daily_series(db, ws, fac.id, med.id, ref_date, 30, base_rate, recent_boost=1.32, rng=rng)
             elif pattern in (1, 2) or fac.facility_type == "DEPOT":
-                # Expiring surplus + fresh lot
                 exp_qty = int(base_rate * 26)
                 fresh_qty = int(base_rate * 22)
                 db.add(
                     InventoryBatch(
+                        workspace=ws,
                         facility_id=fac.id,
                         medicine_id=med.id,
                         lot_number=f"RN-{lot_seq}-EXP",
@@ -409,6 +444,7 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
                 lot_seq += 1
                 db.add(
                     InventoryBatch(
+                        workspace=ws,
                         facility_id=fac.id,
                         medicine_id=med.id,
                         lot_number=f"RN-{lot_seq}",
@@ -418,10 +454,11 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
                     )
                 )
                 lot_seq += 1
-                _add_daily_series(db, fac.id, med.id, ref_date, 30, base_rate * 0.85, rng=rng)
+                _add_daily_series(db, ws, fac.id, med.id, ref_date, 30, base_rate * 0.85, rng=rng)
             else:
                 db.add(
                     InventoryBatch(
+                        workspace=ws,
                         facility_id=fac.id,
                         medicine_id=med.id,
                         lot_number=f"RN-{lot_seq}",
@@ -431,12 +468,13 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
                     )
                 )
                 lot_seq += 1
-                _add_daily_series(db, fac.id, med.id, ref_date, 30, base_rate, rng=rng)
+                _add_daily_series(db, ws, fac.id, med.id, ref_date, 30, base_rate, rng=rng)
 
-    _seed_users(db, facs[0].id)
-    db.add(SystemState(id=1, active_scenario="regional_network", reference_date=ref_date))
+    _upsert_seed_users(db, facs[0].id)
+    db.add(SystemState(workspace=ws, active_scenario="regional_network", reference_date=ref_date))
     db.add(
         AuditLog(
+            workspace=ws,
             actor_username="system",
             actor_role="ADMIN",
             action="SCENARIO_INITIALIZED",
@@ -448,11 +486,11 @@ def _seed_regional_network(db: Session, ref_date: date) -> None:
 
 
 def seed_scenario(db: Session, scenario: str = "benchmark_abc", ref_date: date = DEFAULT_REF_DATE) -> str:
-    """Reset database and seed the requested benchmark or regional scenario."""
+    """Reset demo workspace and seed the requested benchmark or regional scenario."""
     if scenario not in ("benchmark_abc", "regional_network"):
         raise ValueError(f"Unknown scenario '{scenario}'")
 
-    _clear_all_tables(db)
+    clear_workspace_data(db, "demo")
     if scenario == "benchmark_abc":
         _seed_benchmark_abc(db, ref_date)
     else:
@@ -461,8 +499,20 @@ def seed_scenario(db: Session, scenario: str = "benchmark_abc", ref_date: date =
     return scenario
 
 
+def ensure_real_workspace_state(db: Session, ref_date: date = DEFAULT_REF_DATE) -> SystemState:
+    """Ensure the real-data workspace SystemState row exists (empty of fake inventory)."""
+    row = db.scalar(select(SystemState).where(SystemState.workspace == "real"))
+    if row is None:
+        row = SystemState(workspace="real", active_scenario="real_data", reference_date=ref_date)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
 def ensure_seeded(db: Session) -> None:
-    """Seed default benchmark_abc scenario on first startup if empty."""
-    existing = db.scalar(select(SystemState.id).limit(1))
-    if existing is None:
+    """Initialize demo workspace with benchmark_abc and empty real-data workspace on startup."""
+    demo_state = db.scalar(select(SystemState).where(SystemState.workspace == "demo"))
+    if demo_state is None:
         seed_scenario(db, scenario="benchmark_abc", ref_date=DEFAULT_REF_DATE)
+    ensure_real_workspace_state(db, ref_date=DEFAULT_REF_DATE)

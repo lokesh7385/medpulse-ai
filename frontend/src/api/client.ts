@@ -50,6 +50,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
+  register: (username: string, full_name: string, password: string) =>
+    request<UserProfile>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, full_name, password }),
+    }),
   logout: () => request<{ status: string }>('/api/v1/auth/logout', { method: 'POST' }),
   demoPersonas: () => request<DemoPersona[]>('/api/v1/auth/demo-personas'),
 
@@ -160,6 +165,74 @@ export const api = {
       body: fd,
     });
   },
+
+  importConsumptionCsv: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ rows_imported: number }>('/api/v1/ingestion/consumption-csv', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  createRealFacility: (payload: {
+    code: string;
+    name: string;
+    facility_type: 'HOSPITAL' | 'CLINIC' | 'DEPOT';
+    latitude: number;
+    longitude: number;
+    has_cold_chain: boolean;
+    storage_capacity_units: number;
+  }) =>
+    request<{ id: number; code: string }>('/api/v1/real/facilities', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createRealMedicine: (payload: {
+    code: string;
+    name: string;
+    category: string;
+    unit_label: string;
+    requires_cold_chain: boolean;
+    criticality_tier: 'VITAL' | 'ESSENTIAL' | 'STANDARD';
+    unit_cost: number;
+    lead_time_days: number;
+    min_order_qty: number;
+    min_usable_shelf_life_days: number;
+  }) =>
+    request<{ id: number; code: string }>('/api/v1/real/medicines', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createRealBatch: (payload: {
+    facility_id: number;
+    medicine_id: number;
+    lot_number: string;
+    quantity: number;
+    expiry_date: string;
+  }) =>
+    request<{ id: number }>('/api/v1/real/batches', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createRealConsumption: (payload: {
+    facility_id: number;
+    medicine_id: number;
+    date: string;
+    units_consumed: number;
+  }) =>
+    request<{ status: string }>('/api/v1/real/consumption', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  resetRealWorkspace: () =>
+    request<{ status: string }>('/api/v1/real/reset', {
+      method: 'POST',
+    }),
 
   auditLogs: () => request<AuditLogEntry[]>('/api/v1/audit-logs?limit=60'),
 };

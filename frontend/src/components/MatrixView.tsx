@@ -1,14 +1,25 @@
 import { ArrowRight, BrainCircuit, DollarSign, PackageCheck, ShieldAlert, Snowflake } from 'lucide-react';
 import type { Facility, ForecastSummary, Medicine, NetworkSnapshot } from '../types/supply';
+import { RealDataPanel } from './RealDataPanel';
 import { RiskBadge } from './RiskBadge';
 
 interface Props {
   snapshot: NetworkSnapshot;
+  canEditReal?: boolean;
   onSelectCell: (facility: Facility, medicine: Medicine) => void;
   onGoToTransfers: () => void;
+  onDataMutated?: (msg: string) => void;
+  onError?: (msg: string) => void;
 }
 
-export function MatrixView({ snapshot, onSelectCell, onGoToTransfers }: Props) {
+export function MatrixView({
+  snapshot,
+  canEditReal = false,
+  onSelectCell,
+  onGoToTransfers,
+  onDataMutated,
+  onError,
+}: Props) {
   const fcMap = new Map<string, ForecastSummary>();
   for (const fc of snapshot.forecasts) {
     fcMap.set(`${fc.facility_id}-${fc.medicine_id}`, fc);
@@ -16,6 +27,23 @@ export function MatrixView({ snapshot, onSelectCell, onGoToTransfers }: Props) {
 
   const execSummary = snapshot.explanations.find((x) => x.scope === 'NETWORK_SUMMARY');
   const stockoutAlerts = snapshot.explanations.filter((x) => x.scope === 'STOCKOUT_ALERT');
+
+  if (snapshot.workspace === 'real' && snapshot.facilities.length === 0) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+          <strong>Real Data Workspace Active:</strong> No demo records are loaded here. Upload your own hospital inventory & consumption CSVs (or add facilities/medicines manually) to compute live FEFO forecasts and MILP redistribution plans.
+        </div>
+        <RealDataPanel
+          facilities={snapshot.facilities}
+          medicines={snapshot.medicines}
+          canEdit={canEditReal}
+          onDataMutated={onDataMutated ?? (() => {})}
+          onError={onError ?? (() => {})}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

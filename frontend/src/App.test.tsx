@@ -6,6 +6,7 @@ import { RiskBadge } from './components/RiskBadge';
 import type { NetworkSnapshot, UserProfile } from './types/supply';
 
 const MOCK_SNAPSHOT: NetworkSnapshot = {
+  workspace: 'demo',
   scenario: 'benchmark_abc',
   reference_date: '2026-12-07',
   kpis: {
@@ -154,6 +155,7 @@ describe('MedPulse UI Components', () => {
       username: 'viewer',
       full_name: 'Public Auditor',
       role: 'VIEWER',
+      workspace: 'demo',
       facility_id: null,
     };
     render(
@@ -167,5 +169,27 @@ describe('MedPulse UI Components', () => {
     );
     const approveBtn = screen.getByRole('button', { name: /Approve & Execute/i });
     expect(approveBtn).toBeDisabled();
+  });
+
+  it('shows Real Data upload onboarding when real workspace has no facilities', () => {
+    const emptyReal: NetworkSnapshot = {
+      ...MOCK_SNAPSHOT,
+      workspace: 'real',
+      scenario: 'real_data',
+      facilities: [],
+      medicines: [],
+      forecasts: [],
+      transfers: [],
+    };
+    render(
+      <MatrixView
+        snapshot={emptyReal}
+        canEditReal
+        onSelectCell={vi.fn()}
+        onGoToTransfers={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Real Data Workspace Active/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Upload Batches CSV/i })).toBeInTheDocument();
   });
 });

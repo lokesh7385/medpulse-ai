@@ -1,4 +1,4 @@
-"""Atomic transfer lifecycle and procurement persistence with concurrency safety."""
+"""Workspace-isolated atomic transfer lifecycle and procurement persistence."""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ def _record_audit(
 ) -> None:
     db.add(
         AuditLog(
+            workspace=user.workspace,
             actor_username=user.username,
             actor_role=user.role.value,
             action=action,
@@ -51,12 +52,14 @@ def _record_audit(
 
 def _credit_recipient_batch(
     db: Session,
+    workspace: str,
     target_facility_id: int,
     donor_batch: InventoryBatch,
     quantity: int,
 ) -> None:
     existing = db.scalar(
         select(InventoryBatch).where(
+            InventoryBatch.workspace == workspace,
             InventoryBatch.facility_id == target_facility_id,
             InventoryBatch.medicine_id == donor_batch.medicine_id,
             InventoryBatch.lot_number == donor_batch.lot_number,
@@ -72,6 +75,7 @@ def _credit_recipient_batch(
     else:
         db.add(
             InventoryBatch(
+                workspace=workspace,
                 facility_id=target_facility_id,
                 medicine_id=donor_batch.medicine_id,
                 lot_number=donor_batch.lot_number,
@@ -93,7 +97,7 @@ def propose_transfer(
     rationale: str,
     expiry_units_saved: int = 0,
 ) -> TransferProposal:
-    """Create a pending transfer proposal with facility-scope and constraint validation."""
+    """Create a pending transfer proposal scoped strictly to `user.workspace`."""
     if source_facility_id == target_facility_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -105,7 +109,16 @@ def propose_transfer(
     dst = db.get(Facility, target_facility_id)
     med = db.get(Medicine, medicine_id)
     batch = db.get(InventoryBatch, batch_id)
-    if src is None or dst is None or med is None or batch is None:
+    if (
+        src is None
+        or dst is None
+        or med is None
+        or batch is None
+        or src.workspace != user.workspace
+        or dst.workspace != user.workspace
+        or med.workspace != user.workspace
+        or batch.workspace != user.workspace
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referenced entity not found")
 
     if batch.facility_id != source_facility_id or batch.medicine_id != medicine_id:
@@ -129,6 +142,7 @@ def propose_transfer(
     t_cost = round(0.02 * dist_km * quantity + 12.0, 2)
 
     proposal = TransferProposal(
+        workspace=user.workspace,
         source_facility_id=source_facility_id,
         target_facility_id=target_facility_id,
         medicine_id=medicine_id,
@@ -172,14 +186,14 @@ def approve_transfer(
     user: AuthenticatedUser,
     execute_immediately: bool = True,
 ) -> TransferProposal:
-    """Atomically approve and deduct donor stock; raise 409 on race or insufficient stock."""
+    """Atomically approve and deduct donor stock inside `user.workspace`."""
     now = datetime.now(UTC)
     target_status = "COMPLETED" if execute_immediately else "APPROVED"
 
     try:
         _begin_write_tx(db)
         proposal = db.get(TransferProposal, transfer_id)
-        if proposal is None:
+        if proposal is None or proposal.workspace != user.workspace:
             db.rollback()
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer proposal not found")
 
@@ -187,7 +201,11 @@ def approve_transfer(
             CursorResult[Any],
             db.execute(
                 update(TransferProposal)
-                .where(TransferProposal.id == transfer_id, TransferProposal.status == "PROPOSED")
+                .where(
+                    TransferProposal.id == transfer_id,
+                    TransferProposal.workspace == user.workspace,
+                    TransferProposal.status == "PROPOSED",
+                )
                 .values(status=target_status, reviewed_by=user.username, reviewed_at=now)
             ),
         )
@@ -204,6 +222,7 @@ def approve_transfer(
                 update(InventoryBatch)
                 .where(
                     InventoryBatch.id == proposal.batch_id,
+                    InventoryBatch.workspace == user.workspace,
                     InventoryBatch.quantity >= proposal.quantity,
                 )
                 .values(quantity=InventoryBatch.quantity - proposal.quantity)
@@ -217,12 +236,14 @@ def approve_transfer(
             )
 
         donor_batch = db.get(InventoryBatch, proposal.batch_id)
-        if donor_batch is None:
+        if donor_batch is None or donor_batch.workspace != user.workspace:
             db.rollback()
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Donor batch missing")
 
         if execute_immediately:
-            _credit_recipient_batch(db, proposal.target_facility_id, donor_batch, proposal.quantity)
+            _credit_recipient_batch(
+                db, user.workspace, proposal.target_facility_id, donor_batch, proposal.quantity
+            )
 
         _record_audit(
             db,
@@ -285,11 +306,11 @@ def reject_transfer(
     user: AuthenticatedUser,
     reason: str,
 ) -> TransferProposal:
-    """Reject a pending transfer proposal and log decision."""
+    """Reject a pending transfer proposal inside `user.workspace`."""
     now = datetime.now(UTC)
     _begin_write_tx(db)
     proposal = db.get(TransferProposal, transfer_id)
-    if proposal is None:
+    if proposal is None or proposal.workspace != user.workspace:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer proposal not found")
 
@@ -297,7 +318,11 @@ def reject_transfer(
         CursorResult[Any],
         db.execute(
             update(TransferProposal)
-            .where(TransferProposal.id == transfer_id, TransferProposal.status == "PROPOSED")
+            .where(
+                TransferProposal.id == transfer_id,
+                TransferProposal.workspace == user.workspace,
+                TransferProposal.status == "PROPOSED",
+            )
             .values(status="REJECTED", reviewed_by=user.username, reviewed_at=now)
         ),
     )
@@ -332,13 +357,14 @@ def approve_procurement_order(
     urgency: str,
     rationale: str,
 ) -> ProcurementOrder:
-    """Persist an approved net procurement purchase order."""
+    """Persist an approved net procurement purchase order inside `user.workspace`."""
     fac = db.get(Facility, facility_id)
     med = db.get(Medicine, medicine_id)
-    if fac is None or med is None:
+    if fac is None or med is None or fac.workspace != user.workspace or med.workspace != user.workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility or medicine not found")
 
     order = ProcurementOrder(
+        workspace=user.workspace,
         facility_id=facility_id,
         medicine_id=medicine_id,
         recommended_qty=recommended_qty,

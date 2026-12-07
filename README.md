@@ -87,13 +87,16 @@ flowchart TB
 - Backend API: `http://127.0.0.1:8000` (OpenAPI docs at `/docs`, `X-Solve-Time-Ms` header on intelligence endpoints)
 - Frontend UI: `http://127.0.0.1:5173`
 
-### Demo Personas (when `ENABLE_DEMO_MODE=true`)
-| Role | Username | Password | Scope |
+### Demo vs. Real Data Workspaces
+- **Demo Sandbox (`workspace = "demo"`):** The 3 demo personas (`coordinator`, `pharmacist_a`, `viewer`) operate strictly inside the pre-seeded demo sandbox (`benchmark_abc` and `regional_network`).
+- **Real Data Workspace (`workspace = "real"`):** `admin` and **any new user registered via "New Account (Real Data)"** operate in an isolated Real Data Workspace starting empty of fake records, where evaluators can upload real hospital inventory batch & consumption CSVs (auto-registering new facility/medicine codes) or enter records manually.
+
+| Role | Username | Password | Workspace & Scope |
 | :--- | :--- | :--- | :--- |
-| `SUPPLY_COORDINATOR` | `coordinator` | `medpulse-coord` | Network-wide approvals & scenario switching |
-| `PHARMACIST` | `pharmacist_a` | `medpulse-pharm` | Scoped to Facility A (`FAC-A`) |
-| `ADMIN` | `admin` | `medpulse-admin` | Full administrative access |
-| `VIEWER` | `viewer` | `medpulse-view` | Read-only auditor |
+| `SUPPLY_COORDINATOR` | `coordinator` | `medpulse-coord` | `demo` — Network-wide approvals & scenario switching |
+| `PHARMACIST` | `pharmacist_a` | `medpulse-pharm` | `demo` — Scoped to Facility A (`FAC-A`) |
+| `VIEWER` | `viewer` | `medpulse-view` | `demo` — Read-only auditor |
+| `ADMIN` | `admin` | `medpulse-admin` | `real` — Real Data Workspace administrator |
 
 ---
 

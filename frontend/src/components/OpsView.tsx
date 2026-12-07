@@ -4,12 +4,17 @@ import { api } from '../api/client';
 import type {
   AuditLogEntry,
   CopilotAnswer,
+  Facility,
+  Medicine,
   SimulationQuery,
   UserProfile,
 } from '../types/supply';
+import { RealDataPanel } from './RealDataPanel';
 
 interface Props {
   user: UserProfile;
+  facilities: Facility[];
+  medicines: Medicine[];
   auditLogs: AuditLogEntry[];
   sim: SimulationQuery;
   onDataMutated: (msg: string) => void;
@@ -24,6 +29,8 @@ const SAMPLE_PROMPTS = [
 
 export function OpsView({
   user,
+  facilities,
+  medicines,
   auditLogs,
   sim,
   onDataMutated,
@@ -81,7 +88,18 @@ export function OpsView({
   });
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div className="space-y-6">
+      {user.workspace === 'real' && (
+        <RealDataPanel
+          facilities={facilities}
+          medicines={medicines}
+          canEdit={user.role !== 'VIEWER'}
+          onDataMutated={onDataMutated}
+          onError={onError}
+        />
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       {/* Offline Supply-Chain Q&A Copilot */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
@@ -234,6 +252,7 @@ export function OpsView({
           </table>
         </div>
       </section>
+      </div>
     </div>
   );
 }

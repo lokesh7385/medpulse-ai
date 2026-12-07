@@ -1,4 +1,4 @@
-"""Supply intelligence orchestration with bounded LRU snapshot caching."""
+"""Workspace-isolated supply intelligence orchestration with bounded LRU caching."""
 
 from __future__ import annotations
 
@@ -33,8 +33,9 @@ from app.models.models import (
 
 @dataclass(frozen=True, slots=True)
 class CachedSnapshot:
-    """Immutable snapshot of DB domain inputs + computed intelligence."""
+    """Immutable snapshot of workspace DB inputs + computed intelligence."""
 
+    workspace: str
     scenario: str
     reference_date: date
     facilities: tuple[FacilityInput, ...]
@@ -43,7 +44,7 @@ class CachedSnapshot:
     analysis: NetworkAnalysisOutput
 
 
-_CacheKey = tuple[int, str, int, float, int, float]
+_CacheKey = tuple[int, str, str, int, float, int, float]
 
 
 class _SnapshotCache:
@@ -91,19 +92,22 @@ def invalidate_intelligence_cache() -> None:
 
 def get_network_snapshot(
     db: Session,
+    workspace: str = "demo",
     horizon_days: int = 30,
     demand_multiplier: float = 1.0,
     lead_time_delta_days: int = 0,
     max_transit_distance_km: float = 250.0,
 ) -> tuple[CachedSnapshot, bool]:
-    """Return full supply intelligence snapshot, using bounded LRU cache when valid."""
-    state = db.scalar(select(SystemState).where(SystemState.id == 1))
-    scenario = state.active_scenario if state else "benchmark_abc"
+    """Return supply intelligence snapshot strictly scoped to `workspace`."""
+    state = db.scalar(select(SystemState).where(SystemState.workspace == workspace))
+    default_scenario = "real_data" if workspace == "real" else "benchmark_abc"
+    scenario = state.active_scenario if state else default_scenario
     ref_date = state.reference_date if state else date.today()
 
     version = _SNAPSHOT_CACHE.version
     key: _CacheKey = (
         version,
+        workspace,
         scenario,
         horizon_days,
         round(demand_multiplier, 4),
@@ -114,12 +118,19 @@ def get_network_snapshot(
     if cached is not None:
         return cached, True
 
-    fac_rows = db.scalars(select(Facility).order_by(Facility.id)).all()
-    med_rows = db.scalars(select(Medicine).order_by(Medicine.id)).all()
-    batch_rows = db.scalars(select(InventoryBatch).order_by(InventoryBatch.id)).all()
-    cons_rows = db.scalars(select(ConsumptionRecord).order_by(ConsumptionRecord.date)).all()
+    fac_rows = db.scalars(select(Facility).where(Facility.workspace == workspace).order_by(Facility.id)).all()
+    med_rows = db.scalars(select(Medicine).where(Medicine.workspace == workspace).order_by(Medicine.id)).all()
+    batch_rows = db.scalars(
+        select(InventoryBatch).where(InventoryBatch.workspace == workspace).order_by(InventoryBatch.id)
+    ).all()
+    cons_rows = db.scalars(
+        select(ConsumptionRecord).where(ConsumptionRecord.workspace == workspace).order_by(ConsumptionRecord.date)
+    ).all()
     pipeline_rows = db.scalars(
-        select(TransferProposal).where(TransferProposal.status.in_(("APPROVED", "IN_TRANSIT")))
+        select(TransferProposal).where(
+            TransferProposal.workspace == workspace,
+            TransferProposal.status.in_(("APPROVED", "IN_TRANSIT")),
+        )
     ).all()
 
     facilities = [
@@ -202,6 +213,7 @@ def get_network_snapshot(
         params=params,
     )
     snapshot = CachedSnapshot(
+        workspace=workspace,
         scenario=scenario,
         reference_date=ref_date,
         facilities=tuple(facilities),

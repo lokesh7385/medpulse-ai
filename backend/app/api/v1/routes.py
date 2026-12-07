@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import desc, select
@@ -11,17 +13,34 @@ from app.core.config import Settings, get_settings
 from app.core.security import (
     AuthenticatedUser,
     UserRole,
+    assert_facility_scope,
     clear_session_cookie,
     create_access_token,
     get_current_user,
+    hash_password,
     require_roles,
     set_session_cookie,
     verify_password,
 )
 from app.db.database import get_db
-from app.db.seed import DEMO_CREDENTIALS, seed_scenario
+from app.db.seed import (
+    DEFAULT_REF_DATE,
+    DEMO_CREDENTIALS,
+    clear_workspace_data,
+    ensure_real_workspace_state,
+    seed_scenario,
+)
 from app.engine import OfflineCopilot, RiskLevel
-from app.models.models import AuditLog, ProcurementOrder, TransferProposal, User
+from app.models.models import (
+    AuditLog,
+    ConsumptionRecord,
+    Facility,
+    InventoryBatch,
+    Medicine,
+    ProcurementOrder,
+    TransferProposal,
+    User,
+)
 from app.schemas.api import (
     ApproveProcurementRequest,
     ApproveTransferRequest,
@@ -30,6 +49,10 @@ from app.schemas.api import (
     CausalExplanationDTO,
     CopilotAnswerDTO,
     CopilotQuestionRequest,
+    CreateBatchRequest,
+    CreateConsumptionRequest,
+    CreateFacilityRequest,
+    CreateMedicineRequest,
     DailyForecastPointDTO,
     DemoPersona,
     ExpiryAssessmentDTO,
@@ -42,6 +65,7 @@ from app.schemas.api import (
     ProcurementOrderDTO,
     ProcurementRecommendationDTO,
     ProposeTransferRequest,
+    RegisterRequest,
     RejectTransferRequest,
     ScenarioSwitchRequest,
     SnapshotResponseDTO,
@@ -49,7 +73,11 @@ from app.schemas.api import (
     TransferRecommendationDTO,
     UserResponse,
 )
-from app.services.ingestion_service import export_recommendations_csv, import_inventory_csv
+from app.services.ingestion_service import (
+    export_recommendations_csv,
+    import_consumption_csv,
+    import_inventory_csv,
+)
 from app.services.intelligence_service import (
     CachedSnapshot,
     get_network_snapshot,
@@ -64,6 +92,16 @@ from app.services.transfer_service import (
 )
 
 router = APIRouter(prefix="/api/v1")
+
+_RESERVED_USERNAMES = frozenset({"coordinator", "pharmacist_a", "viewer", "admin", "system"})
+
+
+def _require_real_workspace(user: AuthenticatedUser) -> None:
+    if user.workspace != "real":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Real-data workspace access requires Admin or a registered user account",
+        )
 
 
 def _to_transfer_dto(row: TransferProposal) -> TransferProposalDTO:
@@ -99,6 +137,7 @@ def _snapshot_to_dto(snap: CachedSnapshot) -> SnapshotResponseDTO:
     proc_cost = round(sum(p.estimated_cost for p in an.procurements), 2)
 
     return SnapshotResponseDTO(
+        workspace=snap.workspace,
         scenario=snap.scenario,
         reference_date=snap.reference_date,
         kpis=NetworkKpisDTO(
@@ -250,6 +289,66 @@ def health(settings: Settings = Depends(get_settings)) -> dict[str, object]:
     return {"status": "ok", "demo_mode": settings.enable_demo_mode}
 
 
+@router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def register(
+    payload: RegisterRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> UserResponse:
+    uname = payload.username.strip()
+    if uname.lower() in _RESERVED_USERNAMES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username is reserved; please choose another username",
+        )
+    existing = db.scalar(select(User).where(User.username == uname))
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username already exists",
+        )
+
+    ensure_real_workspace_state(db, ref_date=DEFAULT_REF_DATE)
+    user_row = User(
+        username=uname,
+        full_name=payload.full_name.strip(),
+        role=UserRole.SUPPLY_COORDINATOR.value,
+        workspace="real",
+        facility_id=None,
+        password_hash=hash_password(payload.password),
+    )
+    db.add(user_row)
+    db.add(
+        AuditLog(
+            workspace="real",
+            actor_username=uname,
+            actor_role=UserRole.SUPPLY_COORDINATOR.value,
+            action="USER_REGISTERED",
+            entity_type="User",
+            entity_id=uname,
+            details_json=json.dumps({"workspace": "real"}),
+        )
+    )
+    db.commit()
+
+    auth_user = AuthenticatedUser(
+        username=user_row.username,
+        role=UserRole.SUPPLY_COORDINATOR,
+        facility_id=None,
+        workspace="real",
+    )
+    token = create_access_token(auth_user, settings)
+    set_session_cookie(response, token, settings)
+    return UserResponse(
+        username=user_row.username,
+        full_name=user_row.full_name,
+        role=user_row.role,
+        workspace="real",
+        facility_id=None,
+    )
+
+
 @router.post("/auth/login", response_model=UserResponse)
 def login(
     payload: LoginRequest,
@@ -267,6 +366,7 @@ def login(
         username=user_row.username,
         role=UserRole(user_row.role),
         facility_id=user_row.facility_id,
+        workspace=user_row.workspace,
     )
     token = create_access_token(auth_user, settings)
     set_session_cookie(response, token, settings)
@@ -274,6 +374,7 @@ def login(
         username=user_row.username,
         full_name=user_row.full_name,
         role=user_row.role,
+        workspace=user_row.workspace,
         facility_id=user_row.facility_id,
     )
 
@@ -295,6 +396,7 @@ def me(
         username=user.username,
         full_name=full_name,
         role=user.role.value,
+        workspace=user.workspace,
         facility_id=user.facility_id,
     )
 
@@ -308,6 +410,7 @@ def demo_personas(settings: Settings = Depends(get_settings)) -> list[DemoPerson
             username=str(item["username"]),
             full_name=str(item["full_name"]),
             role=str(item["role"]),
+            workspace=str(item["workspace"]),
             password=str(item["password"]),
         )
         for item in DEMO_CREDENTIALS
@@ -322,10 +425,11 @@ def intelligence_snapshot(
     lead_time_delta_days: int = Query(default=0, ge=-5, le=30),
     max_transit_distance_km: float = Query(default=250.0, ge=10.0, le=2000.0),
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> SnapshotResponseDTO:
     snap, cache_hit = get_network_snapshot(
         db=db,
+        workspace=user.workspace,
         horizon_days=horizon_days,
         demand_multiplier=demand_multiplier,
         lead_time_delta_days=lead_time_delta_days,
@@ -345,10 +449,11 @@ def forecast_detail(
     lead_time_delta_days: int = Query(default=0, ge=-5, le=30),
     max_transit_distance_km: float = Query(default=250.0, ge=10.0, le=2000.0),
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> ForecastDetailDTO:
     snap, cache_hit = get_network_snapshot(
         db=db,
+        workspace=user.workspace,
         demand_multiplier=demand_multiplier,
         lead_time_delta_days=lead_time_delta_days,
         max_transit_distance_km=max_transit_distance_km,
@@ -414,10 +519,11 @@ def copilot_qa(
     payload: CopilotQuestionRequest,
     response: Response,
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> CopilotAnswerDTO:
     snap, _ = get_network_snapshot(
         db=db,
+        workspace=user.workspace,
         demand_multiplier=payload.demand_multiplier,
         lead_time_delta_days=payload.lead_time_delta_days,
         max_transit_distance_km=payload.max_transit_distance_km,
@@ -434,9 +540,13 @@ def copilot_qa(
 @router.get("/transfers", response_model=list[TransferProposalDTO])
 def list_transfers(
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> list[TransferProposalDTO]:
-    rows = db.scalars(select(TransferProposal).order_by(desc(TransferProposal.created_at))).all()
+    rows = db.scalars(
+        select(TransferProposal)
+        .where(TransferProposal.workspace == user.workspace)
+        .order_by(desc(TransferProposal.created_at))
+    ).all()
     return [_to_transfer_dto(r) for r in rows]
 
 
@@ -508,9 +618,13 @@ def api_reject_transfer(
 @router.get("/procurement", response_model=list[ProcurementOrderDTO])
 def list_procurement_orders(
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> list[ProcurementOrderDTO]:
-    rows = db.scalars(select(ProcurementOrder).order_by(desc(ProcurementOrder.created_at))).all()
+    rows = db.scalars(
+        select(ProcurementOrder)
+        .where(ProcurementOrder.workspace == user.workspace)
+        .order_by(desc(ProcurementOrder.created_at))
+    ).all()
     return [
         ProcurementOrderDTO(
             id=r.id,
@@ -562,11 +676,234 @@ def api_approve_procurement(
 def api_switch_scenario(
     payload: ScenarioSwitchRequest,
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR)),
+    user: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR)),
 ) -> dict[str, str]:
+    if user.workspace != "demo":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo scenario presets apply only to demo sandbox accounts",
+        )
     scenario = seed_scenario(db, scenario=payload.scenario)
     invalidate_intelligence_cache()
     return {"scenario": scenario}
+
+
+@router.post("/real/facilities", response_model=FacilityDTO, status_code=status.HTTP_201_CREATED)
+def api_create_real_facility(
+    payload: CreateFacilityRequest,
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR)),
+) -> FacilityDTO:
+    _require_real_workspace(user)
+    code = payload.code.strip().upper()
+    if db.scalar(select(Facility).where(Facility.workspace == "real", Facility.code == code)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Facility code already exists")
+    row = Facility(
+        workspace="real",
+        code=code,
+        name=payload.name.strip(),
+        facility_type=payload.facility_type,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+        has_cold_chain=payload.has_cold_chain,
+        storage_capacity_units=payload.storage_capacity_units,
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        AuditLog(
+            workspace="real",
+            actor_username=user.username,
+            actor_role=user.role.value,
+            action="REAL_FACILITY_CREATED",
+            entity_type="Facility",
+            entity_id=code,
+            details_json=json.dumps({"name": row.name}),
+        )
+    )
+    db.commit()
+    db.refresh(row)
+    invalidate_intelligence_cache()
+    return FacilityDTO(
+        id=row.id,
+        code=row.code,
+        name=row.name,
+        facility_type=row.facility_type,
+        latitude=row.latitude,
+        longitude=row.longitude,
+        has_cold_chain=row.has_cold_chain,
+        storage_capacity_units=row.storage_capacity_units,
+    )
+
+
+@router.post("/real/medicines", response_model=MedicineDTO, status_code=status.HTTP_201_CREATED)
+def api_create_real_medicine(
+    payload: CreateMedicineRequest,
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR)),
+) -> MedicineDTO:
+    _require_real_workspace(user)
+    code = payload.code.strip().upper()
+    if db.scalar(select(Medicine).where(Medicine.workspace == "real", Medicine.code == code)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Medicine code already exists")
+    row = Medicine(
+        workspace="real",
+        code=code,
+        name=payload.name.strip(),
+        category=payload.category.strip(),
+        unit_label=payload.unit_label.strip(),
+        requires_cold_chain=payload.requires_cold_chain,
+        criticality_tier=payload.criticality_tier,
+        unit_cost=payload.unit_cost,
+        lead_time_days=payload.lead_time_days,
+        min_order_qty=payload.min_order_qty,
+        min_usable_shelf_life_days=payload.min_usable_shelf_life_days,
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        AuditLog(
+            workspace="real",
+            actor_username=user.username,
+            actor_role=user.role.value,
+            action="REAL_MEDICINE_CREATED",
+            entity_type="Medicine",
+            entity_id=code,
+            details_json=json.dumps({"name": row.name}),
+        )
+    )
+    db.commit()
+    db.refresh(row)
+    invalidate_intelligence_cache()
+    return MedicineDTO(
+        id=row.id,
+        code=row.code,
+        name=row.name,
+        category=row.category,
+        unit_label=row.unit_label,
+        requires_cold_chain=row.requires_cold_chain,
+        criticality_tier=row.criticality_tier,
+        unit_cost=row.unit_cost,
+        lead_time_days=row.lead_time_days,
+        min_order_qty=row.min_order_qty,
+        min_usable_shelf_life_days=row.min_usable_shelf_life_days,
+    )
+
+
+@router.post("/real/batches", response_model=BatchDTO, status_code=status.HTTP_201_CREATED)
+def api_create_real_batch(
+    payload: CreateBatchRequest,
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(
+        require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR, UserRole.PHARMACIST)
+    ),
+) -> BatchDTO:
+    _require_real_workspace(user)
+    assert_facility_scope(user, payload.facility_id)
+    fac = db.get(Facility, payload.facility_id)
+    med = db.get(Medicine, payload.medicine_id)
+    if fac is None or med is None or fac.workspace != "real" or med.workspace != "real":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility or medicine not found")
+
+    snap, _ = get_network_snapshot(db=db, workspace="real")
+    row = InventoryBatch(
+        workspace="real",
+        facility_id=fac.id,
+        medicine_id=med.id,
+        lot_number=payload.lot_number.strip(),
+        quantity=payload.quantity,
+        expiry_date=payload.expiry_date,
+        received_date=snap.reference_date,
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        AuditLog(
+            workspace="real",
+            actor_username=user.username,
+            actor_role=user.role.value,
+            action="REAL_BATCH_ADDED",
+            entity_type="InventoryBatch",
+            entity_id=row.lot_number,
+            details_json=json.dumps({"facility": fac.code, "medicine": med.code, "qty": row.quantity}),
+        )
+    )
+    db.commit()
+    db.refresh(row)
+    invalidate_intelligence_cache()
+    return BatchDTO(
+        id=row.id,
+        facility_id=row.facility_id,
+        medicine_id=row.medicine_id,
+        lot_number=row.lot_number,
+        quantity=row.quantity,
+        expiry_date=row.expiry_date,
+        received_date=row.received_date,
+    )
+
+
+@router.post("/real/consumption", status_code=status.HTTP_201_CREATED)
+def api_create_real_consumption(
+    payload: CreateConsumptionRequest,
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(
+        require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR, UserRole.PHARMACIST)
+    ),
+) -> dict[str, str]:
+    _require_real_workspace(user)
+    assert_facility_scope(user, payload.facility_id)
+    fac = db.get(Facility, payload.facility_id)
+    med = db.get(Medicine, payload.medicine_id)
+    if fac is None or med is None or fac.workspace != "real" or med.workspace != "real":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility or medicine not found")
+
+    existing = db.scalar(
+        select(ConsumptionRecord).where(
+            ConsumptionRecord.workspace == "real",
+            ConsumptionRecord.facility_id == fac.id,
+            ConsumptionRecord.medicine_id == med.id,
+            ConsumptionRecord.date == payload.date,
+        )
+    )
+    if existing is not None:
+        existing.units_consumed = payload.units_consumed
+    else:
+        db.add(
+            ConsumptionRecord(
+                workspace="real",
+                facility_id=fac.id,
+                medicine_id=med.id,
+                date=payload.date,
+                units_consumed=payload.units_consumed,
+            )
+        )
+    db.commit()
+    invalidate_intelligence_cache()
+    return {"status": "recorded"}
+
+
+@router.post("/real/reset")
+def api_reset_real_workspace(
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR)),
+) -> dict[str, str]:
+    _require_real_workspace(user)
+    clear_workspace_data(db, "real")
+    ensure_real_workspace_state(db, ref_date=DEFAULT_REF_DATE)
+    db.add(
+        AuditLog(
+            workspace="real",
+            actor_username=user.username,
+            actor_role=user.role.value,
+            action="REAL_WORKSPACE_CLEARED",
+            entity_type="SystemState",
+            entity_id="real",
+            details_json=json.dumps({"cleared_by": user.username}),
+        )
+    )
+    db.commit()
+    invalidate_intelligence_cache()
+    return {"status": "cleared"}
 
 
 @router.post("/ingestion/csv")
@@ -579,7 +916,7 @@ async def api_import_csv(
     settings: Settings = Depends(get_settings),
 ) -> dict[str, int]:
     raw = await file.read(settings.max_csv_bytes + 1)
-    snap, _ = get_network_snapshot(db=db)
+    snap, _ = get_network_snapshot(db=db, workspace=user.workspace)
     return import_inventory_csv(
         db=db,
         raw_bytes=raw,
@@ -589,12 +926,59 @@ async def api_import_csv(
     )
 
 
+@router.post("/ingestion/consumption-csv")
+async def api_import_consumption_csv(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(
+        require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR, UserRole.PHARMACIST)
+    ),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    raw = await file.read(settings.max_csv_bytes + 1)
+    return import_consumption_csv(db=db, raw_bytes=raw, user=user, settings=settings)
+
+
+@router.get("/ingestion/templates/batches.csv", response_class=PlainTextResponse)
+def api_template_batches_csv() -> PlainTextResponse:
+    sample = (
+        "facility_code,facility_name,latitude,longitude,has_cold_chain,storage_capacity_units,"
+        "medicine_code,medicine_name,unit_label,unit_cost,lead_time_days,criticality_tier,"
+        "requires_cold_chain,lot_number,quantity,expiry_date,daily_consumption\n"
+        "HOSP-1,City General Hospital,12.9716,77.5946,true,1000,"
+        "CEF-1G,Ceftriaxone 1g IV,vials,18.50,5,VITAL,false,LOT-101,8,2027-01-20,2.5\n"
+        "HOSP-2,North Medical Center,13.0358,77.5970,true,1200,"
+        "CEF-1G,Ceftriaxone 1g IV,vials,18.50,5,VITAL,false,LOT-204,90,2026-12-28,1.5\n"
+    )
+    return PlainTextResponse(
+        content=sample,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="medpulse-batches-template.csv"'},
+    )
+
+
+@router.get("/ingestion/templates/consumption.csv", response_class=PlainTextResponse)
+def api_template_consumption_csv() -> PlainTextResponse:
+    sample = (
+        "facility_code,medicine_code,date,units_consumed\n"
+        "HOSP-1,CEF-1G,2026-12-01,2.5\n"
+        "HOSP-1,CEF-1G,2026-12-02,2.8\n"
+        "HOSP-2,CEF-1G,2026-12-01,1.4\n"
+        "HOSP-2,CEF-1G,2026-12-02,1.6\n"
+    )
+    return PlainTextResponse(
+        content=sample,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="medpulse-consumption-template.csv"'},
+    )
+
+
 @router.get("/ingestion/export/transfers.csv", response_class=PlainTextResponse)
 def api_export_transfers_csv(
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> PlainTextResponse:
-    snap, _ = get_network_snapshot(db=db)
+    snap, _ = get_network_snapshot(db=db, workspace=user.workspace)
     fac_names = {f.id: f.name for f in snap.facilities}
     med_names = {m.id: m.name for m in snap.medicines}
     csv_body = export_recommendations_csv(snap.analysis.transfers, fac_names, med_names)
@@ -609,9 +993,11 @@ def api_export_transfers_csv(
 def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
 ) -> list[AuditLogDTO]:
-    rows = db.scalars(select(AuditLog).order_by(desc(AuditLog.id)).limit(limit)).all()
+    rows = db.scalars(
+        select(AuditLog).where(AuditLog.workspace == user.workspace).order_by(desc(AuditLog.id)).limit(limit)
+    ).all()
     return [
         AuditLogDTO(
             id=r.id,
