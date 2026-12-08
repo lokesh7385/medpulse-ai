@@ -2,6 +2,21 @@
 
 **MedPulse AI** prevents healthcare medicine stockouts and avoidable expiry wastage across multi-facility hospital and clinic networks. Running 100% offline with zero external API dependencies, it couples **adaptive FEFO demand forecasting** with a **SciPy HiGHS Integer MILP optimizer**, **net-of-transfer procurement planning**, and **deterministic causal decision intelligence**.
 
+**Live Demo:** https://medpulse-ai-0zfa.onrender.com *(Demo sandbox: `coordinator` / `medpulse-coord`; register a new account or sign in as `admin` / `medpulse-admin` to upload real CSV data)*
+
+---
+
+## App Screenshots
+
+### 1. Command Matrix & AI Decision Intelligence
+![Command Matrix](docs/screenshots/command-matrix.png)
+
+### 2. 30-Day FEFO-Coupled Stockout Forecast Drawer
+![30-Day FEFO Forecast Drawer](docs/screenshots/forecast-drawer.png)
+
+### 3. MILP-Optimized Redistribution Queue & Net Procurement
+![MILP Redistribution Queue](docs/screenshots/redistribution-queue.png)
+
 ---
 
 ## Core Capabilities
