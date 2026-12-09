@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 from app.engine.schemas import (
     BatchExpiryAssessment,
@@ -138,6 +138,14 @@ class CausalExplainer:
         return tuple(explanations)
 
 
+class CopilotResponse(TypedDict):
+    """Structured offline Q&A response."""
+
+    answer: str
+    evidence: list[str]
+    mode: str
+
+
 class OfflineCopilot:
     """Deterministic keyword-and-entity Q&A responder over live NetworkAnalysisOutput."""
 
@@ -147,7 +155,7 @@ class OfflineCopilot:
         analysis: NetworkAnalysisOutput,
         facilities: list[FacilityInput],
         medicines: list[MedicineInput],
-    ) -> dict[str, object]:
+    ) -> CopilotResponse:
         q = question.lower().strip()
         fac_by_id = {f.id: f for f in facilities}
         med_by_id = {m.id: m for m in medicines}

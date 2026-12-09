@@ -43,14 +43,15 @@ export function LoginGate({ onAuthenticated }: Props) {
           AI-Powered Medicine Supply & Redistribution Command Center
         </p>
 
-        <div className="mt-4 grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-semibold">
+        <div role="group" aria-label="Authentication mode" className="mt-4 grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-semibold">
           <button
             type="button"
+            aria-pressed={mode === 'login'}
             onClick={() => {
               setMode('login');
               setError(null);
             }}
-            className={`rounded-md py-1.5 transition ${
+            className={`min-h-8 rounded-md py-1.5 transition ${
               mode === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
             }`}
           >
@@ -58,11 +59,12 @@ export function LoginGate({ onAuthenticated }: Props) {
           </button>
           <button
             type="button"
+            aria-pressed={mode === 'register'}
             onClick={() => {
               setMode('register');
               setError(null);
             }}
-            className={`rounded-md py-1.5 transition ${
+            className={`min-h-8 rounded-md py-1.5 transition ${
               mode === 'register' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
             }`}
           >
@@ -78,7 +80,9 @@ export function LoginGate({ onAuthenticated }: Props) {
               </label>
               <input
                 id="reg-fullname"
+                name="fullName"
                 type="text"
+                autoComplete="name"
                 required
                 minLength={2}
                 placeholder="e.g. City Hospital Supply Team"
@@ -95,7 +99,9 @@ export function LoginGate({ onAuthenticated }: Props) {
             </label>
             <input
               id="login-user"
+              name="username"
               type="text"
+              autoComplete="username"
               required
               placeholder={mode === 'login' ? 'e.g. coordinator, admin, or your username' : 'e.g. metro_hospital'}
               value={username}
@@ -110,7 +116,9 @@ export function LoginGate({ onAuthenticated }: Props) {
             </label>
             <input
               id="login-pass"
+              name="password"
               type="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               required
               minLength={mode === 'register' ? 6 : 4}
               value={password}

@@ -98,15 +98,15 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
             </p>
           </div>
           {!canApproveAll && (
-            <span className="rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 border border-amber-200">
-              Signed in as {user.role}: switch to Coordinator/Admin in Ops Drawer to execute approvals.
+            <span id="viewer-rbac-note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
+              Signed in as {user.role}: switch to Coordinator or Admin to execute approvals or purchase orders.
             </span>
           )}
         </div>
 
         {snapshot.transfers.length === 0 ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center text-sm text-emerald-900">
-            All facilities are currently balanced within safety & transit constraints. No transfers needed!
+            All facilities are currently balanced within safety &amp; transit constraints. No transfers needed!
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -122,8 +122,8 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="inline-block rounded bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-800">
+                      <div className="min-w-0">
+                        <span className="inline-block rounded bg-sky-50 px-2 py-0.5 tabular-nums text-xs font-bold text-sky-800">
                           Priority {rec.priority_score}
                         </span>
                         <h3 className="mt-1.5 text-base font-bold text-slate-900">
@@ -131,7 +131,7 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                         </h3>
                       </div>
                       {rec.expiry_units_saved > 0 && (
-                        <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                        <span className="shrink-0 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 tabular-nums text-xs font-semibold text-emerald-800">
                           Rescues {rec.expiry_units_saved} expiring (${rec.expiry_value_saved.toFixed(0)})
                         </span>
                       )}
@@ -139,24 +139,24 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
 
                     <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
                       <span className="font-semibold text-slate-900">{src?.name}</span>
-                      <ArrowRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
                       <span className="font-semibold text-sky-800">{dst?.name}</span>
-                      <span className="ml-auto font-mono text-slate-600">
+                      <span className="ms-auto font-mono text-slate-600">
                         Lot {rec.lot_number} • {rec.distance_km} km ({rec.transit_days}d)
                       </span>
                     </div>
 
                     {/* Before / After Coverage Comparison */}
-                    <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
-                      <div className="rounded-lg border border-slate-100 p-2">
-                        <div className="text-slate-500">Recipient Coverage</div>
+                    <div className="mt-3 grid grid-cols-2 gap-3 text-xs tabular-nums">
+                      <div className="rounded-lg border border-slate-200 p-2">
+                        <div className="text-slate-600">Recipient Coverage</div>
                         <div className="mt-0.5 font-bold text-slate-900">
                           {rec.target_coverage_before.toFixed(1)}d →{' '}
                           <span className="text-emerald-700">{rec.target_coverage_after.toFixed(1)}d</span>
                         </div>
                       </div>
-                      <div className="rounded-lg border border-slate-100 p-2">
-                        <div className="text-slate-500">Donor Safety Check</div>
+                      <div className="rounded-lg border border-slate-200 p-2">
+                        <div className="text-slate-600">Donor Safety Check</div>
                         <div className="mt-0.5 font-bold text-slate-900">
                           {rec.donor_coverage_before.toFixed(1)}d →{' '}
                           <span className="text-sky-700">{rec.donor_coverage_after.toFixed(1)}d</span>
@@ -173,19 +173,19 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                         type="button"
                         disabled={busyKey !== null}
                         onClick={() => handleProposeRec(rec)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
                       >
-                        <Send className="h-3.5 w-3.5" aria-hidden="true" /> Propose Transfer
+                        <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Propose Transfer
                       </button>
                     )}
                     <button
                       type="button"
                       disabled={!canApproveAll || busyKey !== null}
+                      aria-describedby={!canApproveAll ? 'viewer-rbac-note' : undefined}
                       onClick={() => handleApproveRec(rec)}
-                      title={canApproveAll ? 'Atomically execute stock transfer' : 'Requires Supply Coordinator or Admin role'}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-45"
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       {busyKey === key ? 'Executing...' : 'Approve & Execute'}
                     </button>
                   </div>
@@ -206,14 +206,14 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-xs">
-              <thead className="bg-slate-50 text-left font-semibold text-slate-600">
+              <thead className="bg-slate-50 text-start font-semibold text-slate-700">
                 <tr>
                   <th className="px-4 py-2.5">Route</th>
                   <th className="px-4 py-2.5">Medicine & Lot</th>
                   <th className="px-4 py-2.5">Qty</th>
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5">By</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
+                  <th className="px-4 py-2.5 text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -236,19 +236,19 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                               : 'bg-amber-50 text-amber-800'
                         }`}
                       >
-                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                         {p.status}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-slate-600">{p.reviewed_by ?? p.created_by}</td>
-                    <td className="px-4 py-2.5 text-right">
+                    <td className="px-4 py-2.5 text-end">
                       {p.status === 'PROPOSED' && canApproveAll ? (
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
                             disabled={busyKey !== null}
                             onClick={() => handleProposalAction(p.id, 'approve')}
-                            className="rounded bg-emerald-700 px-2.5 py-1 font-semibold text-white hover:bg-emerald-800"
+                            className="min-h-7 rounded bg-emerald-700 px-2.5 py-1 font-semibold text-white hover:bg-emerald-800"
                           >
                             Approve
                           </button>
@@ -256,13 +256,13 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                             type="button"
                             disabled={busyKey !== null}
                             onClick={() => handleProposalAction(p.id, 'reject')}
-                            className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50"
+                            className="inline-flex min-h-7 items-center gap-1 rounded border border-rose-300 px-2 py-1 font-semibold text-rose-700 hover:bg-rose-50"
                           >
-                            <XCircle className="h-3 w-3" aria-hidden="true" /> Reject
+                            <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" /> Reject
                           </button>
                         </div>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className="text-slate-600">—</span>
                       )}
                     </td>
                   </tr>
@@ -276,22 +276,22 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
       {/* Net-of-Redistribution Procurement Plan */}
       <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
-          <div>
+          <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <ShoppingCart className="h-4 w-4 text-indigo-700" aria-hidden="true" />
+              <ShoppingCart className="h-4 w-4 shrink-0 text-indigo-700" aria-hidden="true" />
               Net Procurement Plan (After Redistribution Offset)
             </h2>
             <p className="text-xs text-slate-600">
               Purchase orders rounded to supplier MOQ only for deficits not resolved by inter-facility transfers.
             </p>
           </div>
-          <div className="rounded-lg bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
+          <div className="rounded-lg bg-emerald-50 px-3 py-1 tabular-nums text-xs font-bold text-emerald-800">
             Total Saved: ${snapshot.kpis.procurement_savings.toLocaleString()}
           </div>
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-xs">
-            <thead className="bg-slate-50 text-left font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-start font-semibold text-slate-700">
               <tr>
                 <th className="px-4 py-2.5">Facility</th>
                 <th className="px-4 py-2.5">Medicine</th>
@@ -299,7 +299,7 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                 <th className="px-4 py-2.5">Gross → Offset → Order</th>
                 <th className="px-4 py-2.5">Est. Cost (Saved)</th>
                 <th className="px-4 py-2.5">Urgency</th>
-                <th className="px-4 py-2.5 text-right">Action</th>
+                <th className="px-4 py-2.5 text-end">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -315,14 +315,14 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                       {pr.net_post_redistribution_stock} / {pr.reorder_point.toFixed(0)}
                     </td>
                     <td className="px-4 py-3">
-                      <span className="text-slate-500">{pr.gross_order_qty}</span> −{' '}
+                      <span className="text-slate-600">{pr.gross_order_qty}</span> −{' '}
                       <span className="font-semibold text-emerald-700">{pr.redistribution_offset_qty}</span> →{' '}
                       <span className="font-bold text-slate-900">{pr.recommended_order_qty}</span>
                     </td>
                     <td className="px-4 py-3">
                       <span className="font-bold text-slate-900">${pr.estimated_cost.toLocaleString()}</span>
                       {pr.cost_saved_via_redistribution > 0 && (
-                        <span className="ml-1.5 text-emerald-700">
+                        <span className="ms-1.5 text-emerald-700">
                           (saved ${pr.cost_saved_via_redistribution.toLocaleString()})
                         </span>
                       )}
@@ -330,13 +330,14 @@ export function RedistributionView({ snapshot, proposals, user, onMutated, onErr
                     <td className="px-4 py-3">
                       <RiskBadge risk={pr.urgency} compact />
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-end">
                       {pr.recommended_order_qty > 0 ? (
                         <button
                           type="button"
                           disabled={!canApproveAll || busyKey !== null}
+                          aria-describedby={!canApproveAll ? 'viewer-rbac-note' : undefined}
                           onClick={() => handleApproveProcurement(pr)}
-                          className="rounded-lg bg-indigo-700 px-3 py-1 font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-45"
+                          className="min-h-8 rounded-lg bg-indigo-700 px-3 py-1 font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           {busyKey === pKey ? 'Ordering...' : 'Order PO'}
                         </button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from './api/client';
 import { ExpiryView } from './components/ExpiryView';
-import { ForecastDrawer } from './components/ForecastDrawer';
 import { LoginGate } from './components/LoginGate';
 import { MatrixView } from './components/MatrixView';
 import { OpsView } from './components/OpsView';
@@ -25,6 +24,10 @@ import type {
   TransferProposalRecord,
   UserProfile,
 } from './types/supply';
+
+const ForecastDrawer = lazy(() =>
+  import('./components/ForecastDrawer').then((module) => ({ default: module.ForecastDrawer })),
+);
 
 type TabKey = 'matrix' | 'redistribution' | 'expiry' | 'simulator' | 'ops';
 
@@ -105,6 +108,13 @@ export default function App() {
     if (user) void refreshData();
   }, [user, refreshData]);
 
+  useEffect(() => {
+    const active = TABS.find((t) => t.key === tab);
+    document.title = active
+      ? `${active.label} — MedPulse AI`
+      : 'MedPulse AI — Medicine Supply Intelligence';
+  }, [tab]);
+
   async function handleScenarioSwitch(scenario: 'benchmark_abc' | 'regional_network') {
     setSwitching(true);
     setBanner(null);
@@ -133,7 +143,7 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-slate-600">
+      <div role="status" className="flex min-h-screen items-center justify-center text-sm text-slate-600">
         Initializing MedPulse AI...
       </div>
     );
@@ -145,27 +155,35 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-sky-700 focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <Activity className="h-6 w-6 text-sky-700" aria-hidden="true" />
-            <div>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Activity className="h-6 w-6 shrink-0 text-sky-700" aria-hidden="true" />
+            <div className="min-w-0">
               <h1 className="text-base font-bold leading-tight text-slate-900">MedPulse AI</h1>
-              <p className="text-[11px] text-slate-500">
-                Predictive Medicine Supply & MILP Redistribution
+              <p className="text-[11px] text-slate-600">
+                Predictive Medicine Supply &amp; MILP Redistribution
               </p>
             </div>
           </div>
 
           {/* Workspace Mode & Scenario Toggle */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {user.workspace === 'demo' ? (
-              <div role="group" aria-label="Dataset scenario selector" className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+              <div role="group" aria-label="Dataset scenario selector" className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
                 <button
                   type="button"
                   disabled={switching}
+                  aria-pressed={snapshot?.scenario === 'benchmark_abc'}
                   onClick={() => void handleScenarioSwitch('benchmark_abc')}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                  className={`min-h-7 rounded-md px-2.5 py-1 font-semibold transition ${
                     snapshot?.scenario === 'benchmark_abc'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -176,8 +194,9 @@ export default function App() {
                 <button
                   type="button"
                   disabled={switching}
+                  aria-pressed={snapshot?.scenario === 'regional_network'}
                   onClick={() => void handleScenarioSwitch('regional_network')}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                  className={`min-h-7 rounded-md px-2.5 py-1 font-semibold transition ${
                     snapshot?.scenario === 'regional_network'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -190,13 +209,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setTab('ops')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
               >
                 REAL DATA WORKSPACE • Upload / Manage
               </button>
             )}
 
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs">
               <span className="font-semibold text-slate-800">{user.username}</span>
               <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-900">
                 {user.role}
@@ -205,7 +224,7 @@ export default function App() {
                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
                   user.workspace === 'real'
                     ? 'bg-emerald-100 text-emerald-900'
-                    : 'bg-slate-200 text-slate-700'
+                    : 'bg-slate-200 text-slate-800'
                 }`}
               >
                 {user.workspace}
@@ -214,9 +233,9 @@ export default function App() {
                 type="button"
                 onClick={() => void handleLogout()}
                 aria-label="Sign out"
-                className="ml-1 text-slate-500 hover:text-slate-900"
+                className="ms-1 inline-flex min-h-7 min-w-7 items-center justify-center rounded-md p-1.5 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -232,13 +251,13 @@ export default function App() {
                 type="button"
                 onClick={() => setTab(key)}
                 aria-current={active ? 'page' : undefined}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   active
                     ? 'bg-sky-700 text-white'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 {label}
               </button>
             );
@@ -246,31 +265,35 @@ export default function App() {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6">
-        {banner && (
-          <div
-            role={banner.kind === 'err' ? 'alert' : 'status'}
-            aria-live="polite"
-            className={`mb-4 flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs font-medium ${
-              banner.kind === 'err'
-                ? 'border-rose-300 bg-rose-50 text-rose-900'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-900'
-            }`}
-          >
-            <span>{banner.text}</span>
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-7xl px-4 py-6 outline-none">
+        <div
+          role={banner?.kind === 'err' ? 'alert' : 'status'}
+          aria-live={banner?.kind === 'err' ? 'assertive' : 'polite'}
+          className={
+            banner
+              ? `mb-4 flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs font-medium ${
+                  banner.kind === 'err'
+                    ? 'border-rose-300 bg-rose-50 text-rose-900'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                }`
+              : 'sr-only'
+          }
+        >
+          <span>{banner?.text ?? ''}</span>
+          {banner && (
             <button
               type="button"
               onClick={() => setBanner(null)}
-              className="ml-3 font-bold hover:underline"
+              className="ms-3 min-h-7 shrink-0 rounded px-2 font-bold hover:underline"
             >
               Dismiss
             </button>
-          </div>
-        )}
+          )}
+        </div>
 
         {!snapshot ? (
-          <div className="py-16 text-center text-sm text-slate-500">
-            Computing FEFO forecasts & MILP optimization...
+          <div role="status" className="py-16 text-center text-sm text-slate-600">
+            Computing FEFO forecasts &amp; MILP optimization...
           </div>
         ) : (
           <>
@@ -326,12 +349,16 @@ export default function App() {
         )}
       </main>
 
-      <ForecastDrawer
-        facility={selectedCell?.facility ?? null}
-        medicine={selectedCell?.medicine ?? null}
-        sim={BASELINE_SIM}
-        onClose={() => setSelectedCell(null)}
-      />
+      {selectedCell && (
+        <Suspense fallback={<div role="status" className="sr-only">Loading forecast details...</div>}>
+          <ForecastDrawer
+            facility={selectedCell.facility}
+            medicine={selectedCell.medicine}
+            sim={BASELINE_SIM}
+            onClose={() => setSelectedCell(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

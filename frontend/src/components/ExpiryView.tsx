@@ -59,11 +59,12 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div role="group" aria-label="Expiry lot filter" className="flex items-center gap-2">
           <button
             type="button"
+            aria-pressed={onlyAtRisk}
             onClick={() => setOnlyAtRisk(true)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`min-h-8 rounded-lg px-3 py-1.5 text-xs font-semibold ${
               onlyAtRisk ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700'
             }`}
           >
@@ -71,8 +72,9 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
           </button>
           <button
             type="button"
+            aria-pressed={!onlyAtRisk}
             onClick={() => setOnlyAtRisk(false)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`min-h-8 rounded-lg px-3 py-1.5 text-xs font-semibold ${
               !onlyAtRisk ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700'
             }`}
           >
@@ -84,7 +86,7 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-xs">
-            <thead className="bg-slate-50 text-left font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-start font-semibold text-slate-700">
               <tr>
                 <th className="px-4 py-3">Facility & Medicine</th>
                 <th className="px-4 py-3">Lot #</th>
@@ -109,13 +111,13 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
                     <td className="px-4 py-3 font-mono font-medium">{item.lot_number}</td>
                     <td className="px-4 py-3">
                       <span className="font-bold text-slate-900">{item.quantity}</span>{' '}
-                      <span className="text-slate-500">
+                      <span className="text-slate-600">
                         (local FEFO use: {item.projected_consumed_before_expiry.toFixed(0)})
                       </span>
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold">{item.days_to_expiry}d</div>
-                      <div className="text-slate-500">{item.expiry_date}</div>
+                      <div className="text-slate-600">{item.expiry_date}</div>
                     </td>
                     <td className="px-4 py-3">
                       {item.at_risk_expiring_units >= 1 ? (
@@ -124,7 +126,7 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
                             {item.at_risk_expiring_units.toFixed(1)}{' '}
                             {item.at_risk_expiring_units === 1 ? 'unit' : 'units'}
                           </span>
-                          <div className="text-slate-500">
+                          <div className="text-slate-600">
                             ${item.at_risk_value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </div>
                         </div>
@@ -137,16 +139,16 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${badge.cls}`}
                         >
-                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           {badge.label}
                         </span>
                         {item.action === 'REDISTRIBUTE_PRIORITY' && (
                           <button
                             type="button"
                             onClick={onGoToTransfers}
-                            className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline"
+                            className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-1 font-semibold text-sky-700 hover:bg-sky-50 hover:underline"
                           >
-                            Rescue <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                            Rescue <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                           </button>
                         )}
                       </div>
@@ -156,7 +158,7 @@ export function ExpiryView({ snapshot, onGoToTransfers }: Props) {
               })}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-600">
                     No at-risk expiring batches detected under current demand projections.
                   </td>
                 </tr>

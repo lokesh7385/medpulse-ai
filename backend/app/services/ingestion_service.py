@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 from datetime import date, timedelta
 
 from fastapi import HTTPException, status
@@ -61,6 +62,8 @@ def _parse_float(raw: str | None, default: float, min_val: float | None = None) 
     if raw is None or not raw.strip():
         return default
     val = float(raw.strip())
+    if not math.isfinite(val):
+        raise ValueError("Value must be finite")
     if min_val is not None and val < min_val:
         raise ValueError(f"Value {val} below minimum {min_val}")
     return val
@@ -270,8 +273,8 @@ def import_inventory_csv(
         if ws == "real" and raw_daily:
             try:
                 rate = float(raw_daily)
-                if rate < 0:
-                    raise ValueError("daily_consumption must be >= 0")
+                if not math.isfinite(rate) or rate < 0:
+                    raise ValueError("daily_consumption must be finite and >= 0")
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -339,8 +342,8 @@ def import_consumption_csv(
         try:
             obs_date = date.fromisoformat((row.get("date") or "").strip())
             units = float((row.get("units_consumed") or "").strip())
-            if units < 0.0:
-                raise ValueError("units_consumed must be >= 0")
+            if not math.isfinite(units) or units < 0.0:
+                raise ValueError("units_consumed must be finite and >= 0")
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

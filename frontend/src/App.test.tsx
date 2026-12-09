@@ -1,8 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api } from './api/client';
+import { ForecastDrawer } from './components/ForecastDrawer';
+import { LoginGate } from './components/LoginGate';
 import { MatrixView } from './components/MatrixView';
+import { RealDataPanel } from './components/RealDataPanel';
 import { RedistributionView } from './components/RedistributionView';
 import { RiskBadge } from './components/RiskBadge';
+import { SimulatorView } from './components/SimulatorView';
 import type { NetworkSnapshot, UserProfile } from './types/supply';
 
 const MOCK_SNAPSHOT: NetworkSnapshot = {
@@ -129,6 +134,11 @@ const MOCK_SNAPSHOT: NetworkSnapshot = {
   ],
 };
 
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
 describe('MedPulse UI Components', () => {
   it('renders colorblind-safe RiskBadge text labels', () => {
     render(<RiskBadge risk="CRITICAL" />);
@@ -169,6 +179,7 @@ describe('MedPulse UI Components', () => {
     );
     const approveBtn = screen.getByRole('button', { name: /Approve & Execute/i });
     expect(approveBtn).toBeDisabled();
+    expect(approveBtn).toHaveAttribute('aria-describedby', 'viewer-rbac-note');
   });
 
   it('shows Real Data upload onboarding when real workspace has no facilities', () => {
@@ -191,5 +202,117 @@ describe('MedPulse UI Components', () => {
     );
     expect(screen.getByText(/Real Data Workspace Active/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Upload Batches CSV/i })).toBeInTheDocument();
+  });
+
+  it('requires confirmation before clearing real workspace data', async () => {
+    const reset = vi.spyOn(api, 'resetRealWorkspace').mockResolvedValue({ status: 'cleared' });
+    render(
+      <RealDataPanel
+        facilities={MOCK_SNAPSHOT.facilities}
+        medicines={MOCK_SNAPSHOT.medicines}
+        canEdit
+        onDataMutated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear Real Data/i }));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(reset).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(reset).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear Real Data/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all data' }));
+    await waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+  });
+
+  it('moves focus into the forecast dialog and restores it on close', () => {
+    vi.spyOn(api, 'forecastDetail').mockReturnValue(new Promise<never>(() => {}));
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const onClose = vi.fn();
+    const props = {
+      facility: MOCK_SNAPSHOT.facilities[0],
+      medicine: MOCK_SNAPSHOT.medicines[0],
+      sim: { demand_multiplier: 1, lead_time_delta_days: 0, max_transit_distance_km: 250 },
+      onClose,
+    };
+    const { rerender } = render(<ForecastDrawer {...props} />);
+
+    expect(screen.getByRole('button', { name: 'Close forecast drawer' })).toHaveFocus();
+    expect(document.body.style.overflow).toBe('hidden');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(screen.getByRole('button', { name: 'Close forecast drawer' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(<ForecastDrawer {...props} facility={null} medicine={null} />);
+    expect(opener).toHaveFocus();
+    expect(document.body.style.overflow).not.toBe('hidden');
+    opener.remove();
+  });
+
+  it('exposes authentication mode state and appropriate password autocomplete', () => {
+    render(<LoginGate onAuthenticated={vi.fn()} />);
+    const modeGroup = screen.getByRole('group', { name: 'Authentication mode' });
+    const signIn = within(modeGroup).getByRole('button', { name: 'Sign In' });
+    const register = within(modeGroup).getByRole('button', { name: 'New Account (Real Data)' });
+    expect(signIn).toHaveAttribute('aria-pressed', 'true');
+    expect(register).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'current-password');
+
+    fireEvent.click(register);
+    expect(signIn).toHaveAttribute('aria-pressed', 'false');
+    expect(register).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'new-password');
+  });
+
+  it('preserves simulation query and transfer request serialization', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => MOCK_SNAPSHOT,
+    } as Response);
+
+    await api.snapshot({ demand_multiplier: 1.2, lead_time_delta_days: 2, max_transit_distance_km: 300 });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/v1/intelligence/snapshot?demand_multiplier=1.2&lead_time_delta_days=2&max_transit_distance_km=300',
+    );
+
+    await api.approveRecommendation(MOCK_SNAPSHOT.transfers[0]);
+    const init = fetchMock.mock.calls[1][1];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      source_facility_id: 2,
+      target_facility_id: 1,
+      medicine_id: 1,
+      batch_id: 2,
+      quantity: 14,
+      rationale: 'Transfer 14 vials of Medicine X from Facility B to Facility A.',
+      expiry_units_saved: 12,
+    });
+  });
+
+  it('reports simulation failures and clearly labels the baseline fallback', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, 'snapshot').mockRejectedValue(new Error('Solver unavailable'));
+    render(
+      <SimulatorView
+        baseline={MOCK_SNAPSHOT}
+        sim={{ demand_multiplier: 1, lead_time_delta_days: 0, max_transit_distance_km: 250 }}
+        onChangeSim={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Simulation failed: Solver unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent('Showing baseline data, not simulated results');
+    expect(screen.getByText('Baseline data — simulation unavailable')).toBeInTheDocument();
   });
 });

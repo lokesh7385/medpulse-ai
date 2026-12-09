@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -127,7 +128,7 @@ def get_current_user(
     return decode_access_token(token, settings)
 
 
-def require_roles(*allowed_roles: UserRole):  # type: ignore[no-untyped-def]
+def require_roles(*allowed_roles: UserRole) -> Callable[[AuthenticatedUser], AuthenticatedUser]:
     """Dependency enforcing role membership."""
 
     def _guard(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
@@ -145,7 +146,7 @@ def assert_facility_scope(user: AuthenticatedUser, facility_id: int) -> None:
     """Ensure facility-bound roles (PHARMACIST) only mutate their assigned facility."""
     if user.role in (UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR):
         return
-    if user.role == UserRole.PHARMACIST and (user.facility_id is None or user.facility_id == facility_id):
+    if user.role == UserRole.PHARMACIST and user.facility_id is not None and user.facility_id == facility_id:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

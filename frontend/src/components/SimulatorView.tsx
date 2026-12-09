@@ -13,6 +13,7 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
   const [draft, setDraft] = useState<SimulationQuery>(sim);
   const [simulated, setSimulated] = useState<NetworkSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Debounce 250ms & abort stale in-flight requests
   useEffect(() => {
@@ -20,15 +21,20 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
     const timer = window.setTimeout(() => {
       onChangeSim(draft);
       setLoading(true);
+      setError(null);
       api
         .snapshot(draft, ctrl.signal)
-        .then(setSimulated)
-        .catch((err: unknown) => {
-          if ((err as Error).name !== 'AbortError') {
-            setSimulated(null);
-          }
+        .then((next) => {
+          if (!ctrl.signal.aborted) setSimulated(next);
         })
-        .finally(() => setLoading(false));
+        .catch((err: unknown) => {
+          if (ctrl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+          setSimulated(null);
+          setError(err instanceof Error ? err.message : 'Simulation failed');
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
     }, 250);
 
     return () => {
@@ -84,9 +90,9 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
               step={0.05}
               value={draft.demand_multiplier}
               onChange={(e) => setDraft({ ...draft, demand_multiplier: Number(e.target.value) })}
-              className="mt-2 w-full accent-sky-700"
+              className="mt-1 w-full min-h-6 cursor-pointer py-1 accent-sky-700"
             />
-            <div className="relative mt-1 h-4 text-[11px] text-slate-500">
+            <div className="relative mt-1 h-4 text-[11px] text-slate-600">
               <span className="absolute left-0">0.5x</span>
               <span className="absolute left-[25%] -translate-x-1/2 font-medium text-slate-700">1.0x (Base)</span>
               <span className="absolute right-0">2.5x</span>
@@ -108,9 +114,9 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
               step={1}
               value={draft.lead_time_delta_days}
               onChange={(e) => setDraft({ ...draft, lead_time_delta_days: Number(e.target.value) })}
-              className="mt-2 w-full accent-sky-700"
+              className="mt-1 w-full min-h-6 cursor-pointer py-1 accent-sky-700"
             />
-            <div className="relative mt-1 h-4 text-[11px] text-slate-500">
+            <div className="relative mt-1 h-4 text-[11px] text-slate-600">
               <span className="absolute left-0">-2d</span>
               <span className="absolute left-[16.7%] -translate-x-1/2 font-medium text-slate-700">0d</span>
               <span className="absolute right-0">+10d</span>
@@ -130,9 +136,9 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
               step={25}
               value={draft.max_transit_distance_km}
               onChange={(e) => setDraft({ ...draft, max_transit_distance_km: Number(e.target.value) })}
-              className="mt-2 w-full accent-sky-700"
+              className="mt-1 w-full min-h-6 cursor-pointer py-1 accent-sky-700"
             />
-            <div className="relative mt-1 h-4 text-[11px] text-slate-500">
+            <div className="relative mt-1 h-4 text-[11px] text-slate-600">
               <span className="absolute left-0">25 km</span>
               <span className="absolute left-[47.4%] -translate-x-1/2 font-medium text-slate-700">250 km</span>
               <span className="absolute right-0">500 km</span>
@@ -141,11 +147,17 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
         </div>
       </section>
 
+      {error && (
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+          Simulation failed: {error}. Showing baseline data, not simulated results.
+        </div>
+      )}
+
       {/* Baseline vs Simulated Delta KPIs */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section aria-label="Simulation comparison KPIs" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Simulated Critical Shortages</div>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="text-xs text-slate-600">Simulated Critical Shortages</div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
             <span className="text-2xl font-bold text-slate-900">{current.kpis.critical_shortages}</span>
             <span className={`text-xs font-semibold ${deltaCrit > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
               ({deltaCrit >= 0 ? `+${deltaCrit}` : deltaCrit} vs base)
@@ -153,8 +165,8 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">MILP Transfers Needed</div>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="text-xs text-slate-600">MILP Transfers Needed</div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
             <span className="text-2xl font-bold text-slate-900">{current.kpis.recommended_transfers}</span>
             <span className="text-xs font-semibold text-sky-700">
               ({deltaTransfers >= 0 ? `+${deltaTransfers}` : deltaTransfers})
@@ -162,8 +174,8 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Expiry Value Rescued</div>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="text-xs text-slate-600">Expiry Value Rescued</div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
             <span className="text-2xl font-bold text-slate-900">
               ${current.kpis.expiring_value_rescued.toLocaleString()}
             </span>
@@ -173,12 +185,12 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Net Procurement Spend</div>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="text-xs text-slate-600">Net Procurement Spend</div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
             <span className="text-2xl font-bold text-slate-900">
               ${current.kpis.total_net_procurement_cost.toLocaleString()}
             </span>
-            <span className={`text-xs font-semibold ${deltaProc > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+            <span className={`text-xs font-semibold ${deltaProc > 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
               ({deltaProc >= 0 ? `+$${deltaProc.toFixed(0)}` : `-$${Math.abs(deltaProc).toFixed(0)}`})
             </span>
           </div>
@@ -186,12 +198,16 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900">
             Simulated Redistribution Plan ({current.transfers.length} moves)
           </h3>
-          <span className="text-xs text-slate-500">
-            {loading ? 'Re-solving MILP...' : `Solved in ${current.kpis.solve_time_ms.toFixed(1)} ms`}
+          <span role="status" aria-live="polite" className="tabular-nums text-xs text-slate-600">
+            {loading
+              ? 'Re-solving MILP...'
+              : error
+                ? 'Baseline data — simulation unavailable'
+                : `Solved in ${current.kpis.solve_time_ms.toFixed(1)} ms`}
           </span>
         </div>
         <ul className="mt-3 divide-y divide-slate-100 text-xs">
@@ -205,7 +221,7 @@ export function SimulatorView({ baseline, sim, onChangeSim }: Props) {
             </li>
           ))}
           {current.transfers.length === 0 && (
-            <li className="py-4 text-center text-slate-500">
+            <li className="py-4 text-center text-slate-600">
               No transfers recommended under these simulation constraints.
             </li>
           )}

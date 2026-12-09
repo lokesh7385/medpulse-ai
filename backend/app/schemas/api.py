@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class _AttributeModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
 
 class LoginRequest(BaseModel):
@@ -34,7 +38,7 @@ class DemoPersona(BaseModel):
     password: str
 
 
-class FacilityDTO(BaseModel):
+class FacilityDTO(_AttributeModel):
     id: int
     code: str
     name: str
@@ -45,7 +49,7 @@ class FacilityDTO(BaseModel):
     storage_capacity_units: int
 
 
-class MedicineDTO(BaseModel):
+class MedicineDTO(_AttributeModel):
     id: int
     code: str
     name: str
@@ -59,7 +63,7 @@ class MedicineDTO(BaseModel):
     min_usable_shelf_life_days: int
 
 
-class BatchDTO(BaseModel):
+class BatchDTO(_AttributeModel):
     id: int
     facility_id: int
     medicine_id: int
@@ -69,7 +73,7 @@ class BatchDTO(BaseModel):
     received_date: date
 
 
-class ForecastSummaryDTO(BaseModel):
+class ForecastSummaryDTO(_AttributeModel):
     facility_id: int
     medicine_id: int
     method: str
@@ -86,7 +90,7 @@ class ForecastSummaryDTO(BaseModel):
     demand_spike_pct: float
 
 
-class DailyForecastPointDTO(BaseModel):
+class DailyForecastPointDTO(_AttributeModel):
     day_offset: int
     date: date
     predicted_demand: float
@@ -96,13 +100,13 @@ class DailyForecastPointDTO(BaseModel):
     expired_today: float
 
 
-class ForecastDetailDTO(BaseModel):
+class ForecastDetailDTO(_AttributeModel):
     forecast: ForecastSummaryDTO
     daily_curve: list[DailyForecastPointDTO]
     batches: list[BatchDTO]
 
 
-class ExpiryAssessmentDTO(BaseModel):
+class ExpiryAssessmentDTO(_AttributeModel):
     batch_id: int
     facility_id: int
     medicine_id: int
@@ -116,7 +120,7 @@ class ExpiryAssessmentDTO(BaseModel):
     action: str
 
 
-class TransferRecommendationDTO(BaseModel):
+class TransferRecommendationDTO(_AttributeModel):
     source_facility_id: int
     target_facility_id: int
     medicine_id: int
@@ -137,7 +141,7 @@ class TransferRecommendationDTO(BaseModel):
     rationale: str
 
 
-class ProcurementRecommendationDTO(BaseModel):
+class ProcurementRecommendationDTO(_AttributeModel):
     facility_id: int
     medicine_id: int
     current_on_hand: int
@@ -153,7 +157,7 @@ class ProcurementRecommendationDTO(BaseModel):
     rationale: str
 
 
-class CausalExplanationDTO(BaseModel):
+class CausalExplanationDTO(_AttributeModel):
     scope: str
     entity_key: str
     headline: str
@@ -164,7 +168,7 @@ class CausalExplanationDTO(BaseModel):
     confidence_score: float
 
 
-class NetworkKpisDTO(BaseModel):
+class NetworkKpisDTO(_AttributeModel):
     critical_shortages: int
     high_risk_shortages: int
     recommended_transfers: int
@@ -175,7 +179,7 @@ class NetworkKpisDTO(BaseModel):
     solve_time_ms: float
 
 
-class SnapshotResponseDTO(BaseModel):
+class SnapshotResponseDTO(_AttributeModel):
     workspace: str
     scenario: str
     reference_date: date
@@ -208,7 +212,7 @@ class RejectTransferRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-class TransferProposalDTO(BaseModel):
+class TransferProposalDTO(_AttributeModel):
     id: int
     source_facility_id: int
     target_facility_id: int
@@ -238,7 +242,7 @@ class ApproveProcurementRequest(BaseModel):
     rationale: str = Field(min_length=4, max_length=1000)
 
 
-class ProcurementOrderDTO(BaseModel):
+class ProcurementOrderDTO(_AttributeModel):
     id: int
     facility_id: int
     medicine_id: int
@@ -262,13 +266,13 @@ class CopilotQuestionRequest(BaseModel):
     max_transit_distance_km: float = Field(default=250.0, ge=10.0, le=2000.0)
 
 
-class CopilotAnswerDTO(BaseModel):
+class CopilotAnswerDTO(_AttributeModel):
     answer: str
     evidence: list[str]
     mode: str
 
 
-class AuditLogDTO(BaseModel):
+class AuditLogDTO(_AttributeModel):
     id: int
     actor_username: str
     actor_role: str

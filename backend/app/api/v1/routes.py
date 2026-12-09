@@ -9,6 +9,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from app.api.v1.mappers import snapshot_to_dto, to_transfer_dto
 from app.core.config import Settings, get_settings
 from app.core.security import (
     AuthenticatedUser,
@@ -30,7 +31,7 @@ from app.db.seed import (
     ensure_real_workspace_state,
     seed_scenario,
 )
-from app.engine import OfflineCopilot, RiskLevel
+from app.engine import OfflineCopilot
 from app.models.models import (
     AuditLog,
     ConsumptionRecord,
@@ -46,7 +47,6 @@ from app.schemas.api import (
     ApproveTransferRequest,
     AuditLogDTO,
     BatchDTO,
-    CausalExplanationDTO,
     CopilotAnswerDTO,
     CopilotQuestionRequest,
     CreateBatchRequest,
@@ -55,22 +55,18 @@ from app.schemas.api import (
     CreateMedicineRequest,
     DailyForecastPointDTO,
     DemoPersona,
-    ExpiryAssessmentDTO,
     FacilityDTO,
     ForecastDetailDTO,
     ForecastSummaryDTO,
     LoginRequest,
     MedicineDTO,
-    NetworkKpisDTO,
     ProcurementOrderDTO,
-    ProcurementRecommendationDTO,
     ProposeTransferRequest,
     RegisterRequest,
     RejectTransferRequest,
     ScenarioSwitchRequest,
     SnapshotResponseDTO,
     TransferProposalDTO,
-    TransferRecommendationDTO,
     UserResponse,
 )
 from app.services.ingestion_service import (
@@ -79,7 +75,6 @@ from app.services.ingestion_service import (
     import_inventory_csv,
 )
 from app.services.intelligence_service import (
-    CachedSnapshot,
     get_network_snapshot,
     invalidate_intelligence_cache,
 )
@@ -102,186 +97,6 @@ def _require_real_workspace(user: AuthenticatedUser) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Real-data workspace access requires Admin or a registered user account",
         )
-
-
-def _to_transfer_dto(row: TransferProposal) -> TransferProposalDTO:
-    return TransferProposalDTO(
-        id=row.id,
-        source_facility_id=row.source_facility_id,
-        target_facility_id=row.target_facility_id,
-        medicine_id=row.medicine_id,
-        batch_id=row.batch_id,
-        lot_number=row.lot_number,
-        expiry_date=row.expiry_date,
-        quantity=row.quantity,
-        status=row.status,
-        distance_km=row.distance_km,
-        transit_days=row.transit_days,
-        transport_cost=row.transport_cost,
-        expiry_units_saved=row.expiry_units_saved,
-        rationale=row.rationale,
-        created_by=row.created_by,
-        reviewed_by=row.reviewed_by,
-        created_at=row.created_at,
-        reviewed_at=row.reviewed_at,
-    )
-
-
-def _snapshot_to_dto(snap: CachedSnapshot) -> SnapshotResponseDTO:
-    an = snap.analysis
-    critical_cnt = sum(1 for f in an.forecasts if f.risk_level == RiskLevel.CRITICAL)
-    high_cnt = sum(1 for f in an.forecasts if f.risk_level == RiskLevel.HIGH)
-    rescued_units = sum(t.expiry_units_saved for t in an.transfers)
-    rescued_val = round(sum(t.expiry_value_saved for t in an.transfers), 2)
-    proc_saved = round(sum(p.cost_saved_via_redistribution for p in an.procurements), 2)
-    proc_cost = round(sum(p.estimated_cost for p in an.procurements), 2)
-
-    return SnapshotResponseDTO(
-        workspace=snap.workspace,
-        scenario=snap.scenario,
-        reference_date=snap.reference_date,
-        kpis=NetworkKpisDTO(
-            critical_shortages=critical_cnt,
-            high_risk_shortages=high_cnt,
-            recommended_transfers=len(an.transfers),
-            expiring_units_rescued=rescued_units,
-            expiring_value_rescued=rescued_val,
-            procurement_savings=proc_saved,
-            total_net_procurement_cost=proc_cost,
-            solve_time_ms=an.solve_time_ms,
-        ),
-        facilities=[
-            FacilityDTO(
-                id=f.id,
-                code=f.code,
-                name=f.name,
-                facility_type=f.facility_type,
-                latitude=f.latitude,
-                longitude=f.longitude,
-                has_cold_chain=f.has_cold_chain,
-                storage_capacity_units=f.storage_capacity_units,
-            )
-            for f in snap.facilities
-        ],
-        medicines=[
-            MedicineDTO(
-                id=m.id,
-                code=m.code,
-                name=m.name,
-                category=m.category,
-                unit_label=m.unit_label,
-                requires_cold_chain=m.requires_cold_chain,
-                criticality_tier=m.criticality_tier.value,
-                unit_cost=m.unit_cost,
-                lead_time_days=m.lead_time_days,
-                min_order_qty=m.min_order_qty,
-                min_usable_shelf_life_days=m.min_usable_shelf_life_days,
-            )
-            for m in snap.medicines
-        ],
-        batches=[
-            BatchDTO(
-                id=b.id,
-                facility_id=b.facility_id,
-                medicine_id=b.medicine_id,
-                lot_number=b.lot_number,
-                quantity=b.quantity,
-                expiry_date=b.expiry_date,
-                received_date=b.received_date,
-            )
-            for b in snap.batches
-            if b.quantity > 0
-        ],
-        forecasts=[
-            ForecastSummaryDTO(
-                facility_id=f.facility_id,
-                medicine_id=f.medicine_id,
-                method=f.method.value,
-                daily_demand_mean=f.daily_demand_mean,
-                demand_std=f.demand_std,
-                safety_stock=f.safety_stock,
-                total_on_hand=f.total_on_hand,
-                incoming_pipeline=f.incoming_pipeline,
-                outgoing_pipeline=f.outgoing_pipeline,
-                effective_stock=f.effective_stock,
-                days_until_stockout=f.days_until_stockout,
-                projected_stockout_date=f.projected_stockout_date,
-                risk_level=f.risk_level.value,
-                demand_spike_pct=f.demand_spike_pct,
-            )
-            for f in an.forecasts
-        ],
-        expiry_assessments=[
-            ExpiryAssessmentDTO(
-                batch_id=e.batch_id,
-                facility_id=e.facility_id,
-                medicine_id=e.medicine_id,
-                lot_number=e.lot_number,
-                quantity=e.quantity,
-                expiry_date=e.expiry_date,
-                days_to_expiry=e.days_to_expiry,
-                projected_consumed_before_expiry=e.projected_consumed_before_expiry,
-                at_risk_expiring_units=e.at_risk_expiring_units,
-                at_risk_value=e.at_risk_value,
-                action=e.action.value,
-            )
-            for e in an.expiry_assessments
-        ],
-        transfers=[
-            TransferRecommendationDTO(
-                source_facility_id=t.source_facility_id,
-                target_facility_id=t.target_facility_id,
-                medicine_id=t.medicine_id,
-                batch_id=t.batch_id,
-                lot_number=t.lot_number,
-                expiry_date=t.expiry_date,
-                quantity=t.quantity,
-                distance_km=t.distance_km,
-                transit_days=t.transit_days,
-                transport_cost=t.transport_cost,
-                expiry_units_saved=t.expiry_units_saved,
-                expiry_value_saved=t.expiry_value_saved,
-                donor_coverage_before=t.donor_coverage_before,
-                donor_coverage_after=t.donor_coverage_after,
-                target_coverage_before=t.target_coverage_before,
-                target_coverage_after=t.target_coverage_after,
-                priority_score=t.priority_score,
-                rationale=t.rationale,
-            )
-            for t in an.transfers
-        ],
-        procurements=[
-            ProcurementRecommendationDTO(
-                facility_id=p.facility_id,
-                medicine_id=p.medicine_id,
-                current_on_hand=p.current_on_hand,
-                net_post_redistribution_stock=p.net_post_redistribution_stock,
-                reorder_point=p.reorder_point,
-                target_stock=p.target_stock,
-                gross_order_qty=p.gross_order_qty,
-                redistribution_offset_qty=p.redistribution_offset_qty,
-                recommended_order_qty=p.recommended_order_qty,
-                estimated_cost=p.estimated_cost,
-                cost_saved_via_redistribution=p.cost_saved_via_redistribution,
-                urgency=p.urgency.value,
-                rationale=p.rationale,
-            )
-            for p in an.procurements
-        ],
-        explanations=[
-            CausalExplanationDTO(
-                scope=x.scope,
-                entity_key=x.entity_key,
-                headline=x.headline,
-                why_happening=x.why_happening,
-                affected_facilities=list(x.affected_facilities),
-                recommended_actions=list(x.recommended_actions),
-                quantified_impact=x.quantified_impact,
-                confidence_score=x.confidence_score,
-            )
-            for x in an.explanations
-        ],
-    )
 
 
 @router.get("/health")
@@ -437,7 +252,7 @@ def intelligence_snapshot(
     )
     response.headers["X-Solve-Time-Ms"] = f"{snap.analysis.solve_time_ms:.2f}"
     response.headers["X-Cache-Hit"] = "true" if cache_hit else "false"
-    return _snapshot_to_dto(snap)
+    return snapshot_to_dto(snap)
 
 
 @router.get("/intelligence/forecast/{facility_id}/{medicine_id}", response_model=ForecastDetailDTO)
@@ -531,9 +346,9 @@ def copilot_qa(
     response.headers["X-Solve-Time-Ms"] = f"{snap.analysis.solve_time_ms:.2f}"
     ans = OfflineCopilot().answer(payload.question, snap.analysis, list(snap.facilities), list(snap.medicines))
     return CopilotAnswerDTO(
-        answer=str(ans["answer"]),
-        evidence=[str(e) for e in ans["evidence"]],  # type: ignore[attr-defined]
-        mode=str(ans["mode"]),
+        answer=ans["answer"],
+        evidence=ans["evidence"],
+        mode=ans["mode"],
     )
 
 
@@ -547,7 +362,7 @@ def list_transfers(
         .where(TransferProposal.workspace == user.workspace)
         .order_by(desc(TransferProposal.created_at))
     ).all()
-    return [_to_transfer_dto(r) for r in rows]
+    return [to_transfer_dto(r) for r in rows]
 
 
 @router.post("/transfers/propose", response_model=TransferProposalDTO, status_code=status.HTTP_201_CREATED)
@@ -569,7 +384,7 @@ def api_propose_transfer(
         rationale=payload.rationale,
         expiry_units_saved=payload.expiry_units_saved,
     )
-    return _to_transfer_dto(row)
+    return to_transfer_dto(row)
 
 
 @router.post("/transfers/{transfer_id}/approve", response_model=TransferProposalDTO)
@@ -581,7 +396,7 @@ def api_approve_transfer(
 ) -> TransferProposalDTO:
     exec_now = payload.execute_immediately if payload is not None else True
     row = approve_transfer(db=db, transfer_id=transfer_id, user=user, execute_immediately=exec_now)
-    return _to_transfer_dto(row)
+    return to_transfer_dto(row)
 
 
 @router.post("/transfers/approve-recommendation", response_model=TransferProposalDTO)
@@ -601,7 +416,7 @@ def api_approve_recommendation(
         rationale=payload.rationale,
         expiry_units_saved=payload.expiry_units_saved,
     )
-    return _to_transfer_dto(row)
+    return to_transfer_dto(row)
 
 
 @router.post("/transfers/{transfer_id}/reject", response_model=TransferProposalDTO)
@@ -612,7 +427,7 @@ def api_reject_transfer(
     user: AuthenticatedUser = Depends(require_roles(UserRole.ADMIN, UserRole.SUPPLY_COORDINATOR)),
 ) -> TransferProposalDTO:
     row = reject_transfer(db=db, transfer_id=transfer_id, user=user, reason=payload.reason)
-    return _to_transfer_dto(row)
+    return to_transfer_dto(row)
 
 
 @router.get("/procurement", response_model=list[ProcurementOrderDTO])
@@ -907,7 +722,7 @@ def api_reset_real_workspace(
 
 
 @router.post("/ingestion/csv")
-async def api_import_csv(
+def api_import_csv(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(
@@ -915,7 +730,7 @@ async def api_import_csv(
     ),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, int]:
-    raw = await file.read(settings.max_csv_bytes + 1)
+    raw = file.file.read(settings.max_csv_bytes + 1)
     snap, _ = get_network_snapshot(db=db, workspace=user.workspace)
     return import_inventory_csv(
         db=db,
@@ -927,7 +742,7 @@ async def api_import_csv(
 
 
 @router.post("/ingestion/consumption-csv")
-async def api_import_consumption_csv(
+def api_import_consumption_csv(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(
@@ -935,7 +750,7 @@ async def api_import_consumption_csv(
     ),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, int]:
-    raw = await file.read(settings.max_csv_bytes + 1)
+    raw = file.file.read(settings.max_csv_bytes + 1)
     return import_consumption_csv(db=db, raw_bytes=raw, user=user, settings=settings)
 
 

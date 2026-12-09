@@ -121,16 +121,19 @@ flowchart TB
 ```bash
 cd backend
 uv run ruff check .
-uv run mypy --strict app/engine app/services
-uv run pytest -v
+uv run mypy --strict app
+uv run pytest --cov=app --cov-report=term-missing --cov-fail-under=90 -v
 ```
 - **50-Facility × 50-Medicine Scale Benchmark (2,500 pairs):** `459.30 ms` end-to-end (forecasts + expiry + global sparse HiGHS MILP producing `499` integer transfers + procurement + causal explanations). Live `benchmark_abc` API solve latency: `15.74 ms`.
-- **Test Coverage:** 12 automated tests covering adaptive model selection, FEFO-coupled expiry stockouts, `benchmark_abc` prompt verification, recipient absorption cap, cold-chain/storage/pipeline constraints, 50×50 `<500 ms` benchmark, startup fail-fast secret check, PBKDF2 hashing, HttpOnly cookie auth, facility-scoped RBAC, concurrent double-approval race (`200` + `409`), and CSV injection / size limits.
+- **Test Coverage:** 19 automated tests with 92% backend line coverage, covering adaptive model selection, FEFO-coupled expiry stockouts, `benchmark_abc` prompt verification, recipient absorption cap, cold-chain/storage/pipeline constraints, 50×50 `<500 ms` benchmark, startup fail-fast secret check, PBKDF2 hashing, HttpOnly cookie auth, facility-scoped RBAC, concurrent double-approval race (`200` + `409`), security headers on rate-limited responses, and CSV injection / size / non-finite-value validation with transactional rollback.
 
 ### Frontend (`frontend/`)
 ```bash
 cd frontend
+npm run lint
 npm run typecheck
-npm run test -- --run
+npm run test:coverage
 npm run build
 ```
+- **UI Verification:** 9 component tests covering matrix drill-down, RBAC affordances, real-data onboarding, destructive-action confirmation, forecast-dialog focus restoration, and simulator failure labeling. The chart-heavy forecast drawer is lazy-loaded separately from the initial application bundle.
+- **CI:** `.github/workflows/verify.yml` runs all backend and frontend quality, test, coverage, build, and dependency-audit gates on pushes and pull requests.

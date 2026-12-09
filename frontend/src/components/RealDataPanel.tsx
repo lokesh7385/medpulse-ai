@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Building2, Download, FileSpreadsheet, Pill, Plus, Trash2, Upload } from 'lucide-react';
 import { api } from '../api/client';
 import type { Facility, Medicine } from '../types/supply';
+import { useModalFocus } from './useModalFocus';
 
 interface Props {
   facilities: Facility[];
@@ -14,7 +15,12 @@ interface Props {
 export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, onError }: Props) {
   const batchFileRef = useRef<HTMLInputElement | null>(null);
   const consFileRef = useRef<HTMLInputElement | null>(null);
+  const resetDialogRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  useModalFocus(resetDialogRef, () => {
+    if (!busy) setConfirmReset(false);
+  }, confirmReset);
 
   // Quick manual add states
   const [facCode, setFacCode] = useState('');
@@ -138,8 +144,10 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
     setBusy(true);
     try {
       await api.resetRealWorkspace();
+      setConfirmReset(false);
       onDataMutated('Cleared all records from the Real Data Workspace.');
     } catch (err: unknown) {
+      setConfirmReset(false);
       onError(err instanceof Error ? err.message : 'Reset failed');
     } finally {
       setBusy(false);
@@ -162,7 +170,7 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleResetReal()}
+            onClick={() => setConfirmReset(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -176,13 +184,14 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
           <div className="text-xs font-bold text-slate-900">1. Upload Inventory Batches CSV</div>
           <p className="mt-1 text-[11px] text-slate-600">
-            Required: <code className="rounded bg-white px-1">facility_code,medicine_code,lot_number,quantity,expiry_date</code> (+ optional <code className="rounded bg-white px-1">daily_consumption</code>, coordinates, costs).
+            Required: <code className="break-all rounded bg-white px-1">facility_code,medicine_code,lot_number,quantity,expiry_date</code> (+ optional <code className="rounded bg-white px-1">daily_consumption</code>, coordinates, costs).
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <input
               ref={batchFileRef}
               type="file"
               accept=".csv,text/csv"
+              aria-label="Upload inventory batches CSV file"
               onChange={handleBatchCsv}
               className="hidden"
             />
@@ -190,15 +199,15 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
               type="button"
               disabled={busy || !canEdit}
               onClick={() => batchFileRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-emerald-700 ps-3 pe-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Upload Batches CSV
+              <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Upload Batches CSV
             </button>
             <a
               href="/api/v1/ingestion/templates/batches.csv"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" /> Template
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Template
             </a>
           </div>
         </div>
@@ -206,13 +215,14 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
           <div className="text-xs font-bold text-slate-900">2. Upload Historical Consumption CSV</div>
           <p className="mt-1 text-[11px] text-slate-600">
-            Required: <code className="rounded bg-white px-1">facility_code,medicine_code,date,units_consumed</code> (ISO YYYY-MM-DD dates for Holt/EWMA/Croston forecasting).
+            Required: <code className="break-all rounded bg-white px-1">facility_code,medicine_code,date,units_consumed</code> (ISO YYYY-MM-DD dates for Holt/EWMA/Croston forecasting).
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <input
               ref={consFileRef}
               type="file"
               accept=".csv,text/csv"
+              aria-label="Upload consumption CSV file"
               onChange={handleConsCsv}
               className="hidden"
             />
@@ -220,15 +230,15 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
               type="button"
               disabled={busy || !canEdit}
               onClick={() => consFileRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-sky-700 ps-3 pe-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
             >
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Upload Consumption CSV
+              <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Upload Consumption CSV
             </button>
             <a
               href="/api/v1/ingestion/templates/consumption.csv"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" /> Template
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Template
             </a>
           </div>
         </div>
@@ -239,87 +249,94 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <form onSubmit={handleAddFacility} className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs">
             <div className="flex items-center gap-1.5 font-bold text-slate-800">
-              <Building2 className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" /> Add Facility
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-700" aria-hidden="true" /> Add Facility
             </div>
             <div className="grid grid-cols-2 gap-2">
               <input
                 required
+                aria-label="Facility code"
                 placeholder="Code (HOSP-1)"
                 value={facCode}
                 onChange={(e) => setFacCode(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               />
               <input
                 required
+                aria-label="Facility name"
                 placeholder="Name"
                 value={facName}
                 onChange={(e) => setFacName(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               />
               <input
                 required
+                aria-label="Facility latitude"
                 type="number"
                 step="0.0001"
                 placeholder="Latitude"
                 value={facLat}
                 onChange={(e) => setFacLat(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1 tabular-nums"
               />
               <input
                 required
+                aria-label="Facility longitude"
                 type="number"
                 step="0.0001"
                 placeholder="Longitude"
                 value={facLon}
                 onChange={(e) => setFacLon(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1 tabular-nums"
               />
             </div>
             <button
               type="submit"
               disabled={busy}
-              className="inline-flex w-full items-center justify-center gap-1 rounded bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900"
+              className="inline-flex min-h-8 w-full items-center justify-center gap-1 rounded-md bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900"
             >
-              <Plus className="h-3.5 w-3.5" /> Add Facility
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Add Facility
             </button>
           </form>
 
           <form onSubmit={handleAddMedicine} className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs">
             <div className="flex items-center gap-1.5 font-bold text-slate-800">
-              <Pill className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" /> Add Medicine
+              <Pill className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" /> Add Medicine
             </div>
             <div className="grid grid-cols-2 gap-2">
               <input
                 required
+                aria-label="Medicine code"
                 placeholder="Code (CEF-1G)"
                 value={medCode}
                 onChange={(e) => setMedCode(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               />
               <input
                 required
+                aria-label="Medicine name"
                 placeholder="Medicine Name"
                 value={medName}
                 onChange={(e) => setMedName(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               />
               <input
                 required
+                aria-label="Medicine unit cost"
                 type="number"
                 step="0.01"
                 min="0.01"
                 placeholder="Unit Cost ($)"
                 value={medCost}
                 onChange={(e) => setMedCost(e.target.value)}
-                className="col-span-2 rounded border border-slate-300 px-2 py-1"
+                className="col-span-2 rounded-md border border-slate-300 px-2 py-1 tabular-nums"
               />
             </div>
             <button
               type="submit"
               disabled={busy}
-              className="inline-flex w-full items-center justify-center gap-1 rounded bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900"
+              className="inline-flex min-h-8 w-full items-center justify-center gap-1 rounded-md bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900"
             >
-              <Plus className="h-3.5 w-3.5" /> Add Medicine
+              <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Add Medicine
             </button>
           </form>
 
@@ -327,10 +344,11 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
             <div className="font-bold text-slate-800">Add Inventory Batch</div>
             <div className="grid grid-cols-2 gap-2">
               <select
+                aria-label="Batch facility"
                 value={batchFacId || facilities[0]?.id || ''}
                 onChange={(e) => setBatchFacId(e.target.value)}
                 disabled={facilities.length === 0}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               >
                 {facilities.map((f) => (
                   <option key={f.id} value={f.id}>
@@ -339,10 +357,11 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
                 ))}
               </select>
               <select
+                aria-label="Batch medicine"
                 value={batchMedId || medicines[0]?.id || ''}
                 onChange={(e) => setBatchMedId(e.target.value)}
                 disabled={medicines.length === 0}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               >
                 {medicines.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -352,36 +371,82 @@ export function RealDataPanel({ facilities, medicines, canEdit, onDataMutated, o
               </select>
               <input
                 required
+                aria-label="Batch lot number"
                 placeholder="Lot #"
                 value={lotNumber}
                 onChange={(e) => setLotNumber(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1"
               />
               <input
                 required
+                aria-label="Batch quantity"
                 type="number"
                 min="1"
                 placeholder="Qty"
                 value={batchQty}
                 onChange={(e) => setBatchQty(e.target.value)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded-md border border-slate-300 px-2 py-1 tabular-nums"
               />
               <input
                 required
+                aria-label="Batch expiry date"
                 type="date"
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
-                className="col-span-2 rounded border border-slate-300 px-2 py-1"
+                className="col-span-2 rounded-md border border-slate-300 px-2 py-1 tabular-nums"
               />
             </div>
             <button
               type="submit"
               disabled={busy || facilities.length === 0 || medicines.length === 0}
-              className="inline-flex w-full items-center justify-center gap-1 rounded bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900 disabled:opacity-45"
+              className="inline-flex min-h-8 w-full items-center justify-center gap-1 rounded-md bg-slate-800 py-1.5 font-semibold text-white hover:bg-slate-900 disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" /> Add Batch
             </button>
           </form>
+        </div>
+      )}
+
+      {confirmReset && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="reset-dialog-title"
+          aria-describedby="reset-dialog-description"
+          onClick={() => {
+            if (!busy) setConfirmReset(false);
+          }}
+        >
+          <div
+            ref={resetDialogRef}
+            tabIndex={-1}
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="reset-dialog-title" className="text-lg font-bold text-slate-900">Clear all real data?</h2>
+            <p id="reset-dialog-description" className="mt-2 text-sm text-slate-700">
+              This permanently removes every facility, medicine, inventory batch, and consumption record in the Real Data Workspace.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmReset(false)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleResetReal()}
+                className="rounded-lg bg-rose-700 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+              >
+                {busy ? 'Clearing...' : 'Clear all data'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

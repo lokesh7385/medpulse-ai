@@ -10,4 +10,6 @@ __pycache__/
 *.tsbuildinfo
 node_modules/
 dist/
+coverage/
+.coverage
 .env

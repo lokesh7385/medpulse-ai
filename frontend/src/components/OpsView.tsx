@@ -133,7 +133,7 @@ export function OpsView({
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="Ask about shortages, expiring lots, or transfer rationale..."
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
           <button
             type="submit"
@@ -146,7 +146,7 @@ export function OpsView({
         </form>
 
         {qaResult && (
-          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
+          <div role="status" aria-live="polite" className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
             <pre className="whitespace-pre-wrap font-sans leading-relaxed text-slate-800">
               {qaResult.answer}
             </pre>
@@ -171,7 +171,7 @@ export function OpsView({
             Inventory CSV Ingestion & Export
           </h2>
           <p className="mt-1 text-xs text-slate-600">
-            Required columns: <code className="rounded bg-slate-100 px-1">facility_code,medicine_code,lot_number,quantity,expiry_date</code> (max 2 MB, formula-injection protected).
+            Required columns: <code className="break-all rounded bg-slate-100 px-1">facility_code,medicine_code,lot_number,quantity,expiry_date</code> (max 2 MB, formula-injection protected).
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <input
@@ -219,9 +219,9 @@ export function OpsView({
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
           />
         </div>
-        <div className="mt-3 max-h-72 overflow-y-auto">
+        <div className="mt-3 max-h-72 overflow-y-auto overscroll-contain">
           <table className="min-w-full divide-y divide-slate-200 text-xs">
-            <thead className="bg-slate-50 text-left font-semibold text-slate-600">
+            <thead className="bg-slate-50 text-start font-semibold text-slate-700">
               <tr>
                 <th className="px-3 py-2">Timestamp</th>
                 <th className="px-3 py-2">Actor (Role)</th>
@@ -232,11 +232,11 @@ export function OpsView({
             <tbody className="divide-y divide-slate-100">
               {filteredLogs.map((log) => (
                 <tr key={log.id}>
-                  <td className="px-3 py-2 font-mono text-slate-500">
+                  <td className="px-3 py-2 font-mono text-slate-600">
                     {new Date(log.created_at).toLocaleString()}
                   </td>
                   <td className="px-3 py-2 font-medium text-slate-900">
-                    {log.actor_username} <span className="text-slate-500">({log.actor_role})</span>
+                    {log.actor_username} <span className="text-slate-600">({log.actor_role})</span>
                   </td>
                   <td className="px-3 py-2">
                     <span className="rounded bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-800">
